@@ -122,6 +122,15 @@ public final class SketchEditor: ObservableObject {
         perform("Rename Page") { $0.pages[index].name = trimmed }
     }
 
+    /// Sets the current page's background ("#RRGGBB"), or nil to follow light/dark mode.
+    public func setBackground(_ hex: String?) {
+        // An unreadable colour is ignored rather than resetting the page to automatic.
+        if let hex, SketchTheme.parseHex(hex) == nil { return }
+        let value = hex.map { ($0.hasPrefix("#") ? $0 : "#" + $0).uppercased() }
+        let index = pageIndex
+        perform("Change Background") { $0.pages[index].background = value }
+    }
+
     public func deletePage(_ id: String) {
         guard document.pages.count > 1, let index = document.pages.firstIndex(where: { $0.id == id }) else { return }
         perform("Delete Page") { doc in

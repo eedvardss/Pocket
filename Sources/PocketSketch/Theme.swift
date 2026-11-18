@@ -3,21 +3,71 @@ import CoreGraphics
 
 /// Colours and sizes, from tldraw's default theme (defaultThemes.ts,
 /// default-shape-constants.ts) so drawings look as good as tldraw's.
-public struct SketchTheme: Sendable {
+public struct SketchTheme: Sendable, Equatable {
     public let isDark: Bool
+    /// A page's own background colour (0xRRGGBB); nil uses the theme's default.
+    public let customBackground: UInt32?
 
-    public init(isDark: Bool) {
+    public init(isDark: Bool, customBackground: UInt32? = nil) {
         self.isDark = isDark
+        self.customBackground = customBackground
     }
 
     public static let light = SketchTheme(isDark: false)
     public static let dark = SketchTheme(isDark: true)
 
+    /// The theme for a page: its own background if it has one (with ink that suits that
+    /// background's brightness), otherwise the system's light or dark mode.
+    public static func forPage(_ page: SketchPage, systemDark: Bool) -> SketchTheme {
+        guard let value = page.background.flatMap(parseHex) else { return SketchTheme(isDark: systemDark) }
+        return SketchTheme(isDark: luminance(value) < 0.45, customBackground: value)
+    }
+
+    /// Background presets that keep every ink colour readable.
+    public static let backgroundPresets: [(name: String, hex: String)] = [
+        ("Paper", "#F9FAFB"),
+        ("White", "#FFFFFF"),
+        ("Cream", "#FBF5E6"),
+        ("Mist", "#EEF2F7"),
+        ("Slate", "#2B3038"),
+        ("Charcoal", "#101011"),
+        ("Black", "#000000"),
+        ("Chalkboard", "#1F3A2E"),
+    ]
+
+    public static func parseHex(_ text: String) -> UInt32? {
+        var digits = text.trimmingCharacters(in: .whitespaces)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return value
+    }
+
+    public static func hexString(_ color: NSColor) -> String? {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        let r = Int((rgb.redComponent * 255).rounded()), g = Int((rgb.greenComponent * 255).rounded()), b = Int((rgb.blueComponent * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    /// Relative luminance (WCAG) of an sRGB colour, 0 (black) to 1 (white).
+    public static func luminance(_ value: UInt32) -> CGFloat {
+        func channel(_ shift: UInt32) -> CGFloat {
+            let c = CGFloat((value >> shift) & 0xFF) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
     // MARK: Canvas
 
-    public var background: CGColor { isDark ? CGColor(srgbRed: 0.062, green: 0.062, blue: 0.068, alpha: 1) : hex(0xF9FAFB) }
+    public var background: CGColor {
+        if let customBackground { return hex(customBackground) }
+        return isDark ? CGColor(srgbRed: 0.062, green: 0.062, blue: 0.068, alpha: 1) : hex(0xF9FAFB)
+    }
     /// The near-background "paper" used by the `semi` fill and pattern backgrounds.
-    public var paper: CGColor { isDark ? hex(0x010403) : hex(0xFCFFFE) }
+    public var paper: CGColor {
+        if let customBackground { return hex(customBackground) }
+        return isDark ? hex(0x010403) : hex(0xFCFFFE)
+    }
     public var text: CGColor { isDark ? hex(0xF8F9FA) : hex(0x000000) }
     public var gridDot: CGColor { isDark ? CGColor(gray: 0.40, alpha: 1) : CGColor(gray: 0.43, alpha: 1) }
     public var selection: CGColor { CGColor(srgbRed: 0.188, green: 0.467, blue: 0.937, alpha: 1) }

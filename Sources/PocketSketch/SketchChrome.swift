@@ -176,6 +176,8 @@ struct TopBar: View {
             Button("Zoom to Fit") { editor.zoomToFit(viewSize: actions.viewSize()) }.keyboardShortcut("1", modifiers: .shift)
             Button("Zoom to Selection") { editor.zoomToSelection(viewSize: actions.viewSize()) }.keyboardShortcut("2", modifiers: .shift)
             Divider()
+            BackgroundMenu(editor: editor)
+            Divider()
             Toggle("Show Grid", isOn: $editor.showGrid)
             Toggle("Snap to Grid", isOn: $editor.snapToGrid)
             Toggle("Snap to Shapes", isOn: $editor.snapToShapes)
@@ -378,6 +380,11 @@ struct StylePanelSections: View {
     @ObservedObject var editor: SketchEditor
     @Environment(\.colorScheme) private var scheme
 
+    /// Swatches show the colours as they'll appear on this page's background.
+    private var pageTheme: SketchTheme {
+        SketchTheme.forPage(editor.page, systemDark: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    }
+
     private var kinds: Set<ShapeKind> {
         if editor.tool == .select { return Set(editor.selectedShapes.map(\.kind)) }
         return editor.tool.shapeKind.map { [$0] } ?? (editor.tool == .draw ? [.draw] : editor.tool == .highlight ? [.highlight] : [])
@@ -427,7 +434,7 @@ struct StylePanelSections: View {
             ForEach(colors, id: \.self) { color in
                 Button { editor.setStyle { $0.color = color } } label: {
                     Circle()
-                        .fill(Color(cgColor: (scheme == .dark ? SketchTheme.dark : SketchTheme.light).solid(color)))
+                        .fill(Color(cgColor: pageTheme.solid(color)))
                         .overlay(Circle().strokeBorder(.primary.opacity(color == .white ? 0.25 : 0), lineWidth: 1))
                         .frame(width: 22, height: 22)
                         .padding(3)
@@ -670,5 +677,75 @@ struct WindowDragArea: View {
             .gesture(WindowDragGesture())
             .onTapGesture(count: 2) { NSApp.keyWindow?.performZoom(nil) }
             .allowsWindowActivationEvents(true)
+    }
+}
+
+/// Background choices for the current page: automatic, presets, or any colour.
+struct BackgroundMenu: View {
+    @ObservedObject var editor: SketchEditor
+
+    var body: some View {
+        Menu("Background") {
+            Button { editor.setBackground(nil) } label: {
+                Label { Text("Automatic (Light/Dark)") } icon: { Image(nsImage: Self.swatch(nil, selected: editor.page.background == nil)) }
+            }
+            Divider()
+            ForEach(SketchTheme.backgroundPresets, id: \.hex) { preset in
+                Button { editor.setBackground(preset.hex) } label: {
+                    Label { Text(preset.name) } icon: { Image(nsImage: Self.swatch(SketchTheme.parseHex(preset.hex), selected: editor.page.background == preset.hex)) }
+                }
+            }
+            Divider()
+            Button("Custom…") { BackgroundColorPicker.shared.show(for: editor) }
+        }
+    }
+
+    /// A small round colour swatch; "automatic" is split light and dark. Checked when selected.
+    static func swatch(_ value: UInt32?, selected: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
+            if let value {
+                NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1).setFill()
+                circle.fill()
+            } else {
+                NSColor(white: 0.97, alpha: 1).setFill()
+                circle.fill()
+                NSGraphicsContext.saveGraphicsState()
+                circle.addClip()
+                NSColor(white: 0.08, alpha: 1).setFill()
+                NSBezierPath(rect: NSRect(x: rect.midX, y: rect.minY, width: rect.width / 2, height: rect.height)).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            (selected ? NSColor.controlAccentColor : NSColor(white: 0.5, alpha: 0.6)).setStroke()
+            circle.lineWidth = selected ? 2 : 1
+            circle.stroke()
+            return true
+        }
+        return image
+    }
+}
+
+/// The system colour panel, applying the chosen colour as the page background.
+/// It only sends the colour when the mouse is released, so each pick is one undo step.
+@MainActor
+final class BackgroundColorPicker: NSObject {
+    static let shared = BackgroundColorPicker()
+    private weak var editor: SketchEditor?
+
+    func show(for editor: SketchEditor) {
+        self.editor = editor
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.isContinuous = false
+        if let current = editor.page.background.flatMap(SketchTheme.parseHex) {
+            panel.color = NSColor(srgbRed: CGFloat((current >> 16) & 0xFF) / 255, green: CGFloat((current >> 8) & 0xFF) / 255, blue: CGFloat(current & 0xFF) / 255, alpha: 1)
+        }
+        panel.setTarget(self)
+        panel.setAction(#selector(colorChanged(_:)))
+        panel.orderFront(nil)
+    }
+
+    @objc private func colorChanged(_ panel: NSColorPanel) {
+        editor?.setBackground(SketchTheme.hexString(panel.color))
     }
 }

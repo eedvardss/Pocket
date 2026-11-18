@@ -57,6 +57,7 @@ final class SketchPanel: Panel, NSWindowDelegate {
         panel.nameFieldStringValue = base + "." + format.rawValue.lowercased()
         panel.allowedContentTypes = [format == .png ? .png : format == .svg ? .svg : .pdf]
         let transparent = chrome.transparentExport
+        canvas.syncTheme()
         let renderer = canvas.renderer
         let shapes = editor.shapes
         panel.beginSheetModal(for: window) { response in

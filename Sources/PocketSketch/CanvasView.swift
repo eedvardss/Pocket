@@ -45,11 +45,12 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
         registerForDraggedTypes([.fileURL, .png, .tiff, NSPasteboard.PasteboardType(UTType.image.identifier)])
         renderer.image = { [weak self] id in self?.image(for: id) }
         editor.changed = { [weak self] in
+            self?.syncTheme()
             self?.needsDisplay = true
             self?.layoutTextView()
             self?.syncTextEditing()
         }
-        updateTheme()
+        syncTheme()
     }
 
     @available(*, unavailable)
@@ -62,17 +63,33 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateTheme()
+        syncTheme()
+        needsDisplay = true
     }
 
-    private func updateTheme() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let theme = dark ? SketchTheme.dark : SketchTheme.light
-        guard theme.isDark != renderer.theme.isDark || editor.theme.isDark != dark else { return }
-        renderer.theme = theme
-        editor.theme = theme
-        renderer.clearCache()
-        needsDisplay = true
+    /// The system's light/dark mode (not the window's, which follows the page background).
+    private var systemIsDark: Bool {
+        NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    /// The current page's theme: its own background, or the system's light/dark mode.
+    public var theme: SketchTheme {
+        SketchTheme.forPage(editor.page, systemDark: systemIsDark)
+    }
+
+    /// Applies the page's theme to drawing, text measuring and the window's chrome.
+    /// Called before every draw and before exports and copies.
+    public func syncTheme() {
+        let current = theme
+        if renderer.theme != current {
+            renderer.theme = current
+            editor.theme = current
+        }
+        // Toolbars match the page: a dark page gets dark chrome even in light mode.
+        let appearance: NSAppearance? = current.customBackground == nil ? nil : NSAppearance(named: current.isDark ? .darkAqua : .aqua)
+        if let window, window.appearance?.name != appearance?.name {
+            window.appearance = appearance
+        }
     }
 
     private func image(for id: String) -> CGImage? {
@@ -100,6 +117,7 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        syncTheme()
         let theme = renderer.theme
         context.setFillColor(theme.background)
         context.fill(dirtyRect)
@@ -694,6 +712,7 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
     @objc public override func selectAll(_ sender: Any?) { editor.selectAll() }
 
     @objc public func copy(_ sender: Any?) {
+        syncTheme()
         SketchClipboard.write(editor.selectedShapes, editor: editor, renderer: renderer, store: store)
     }
 
@@ -709,6 +728,7 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
     }
 
     @objc public func copyAsPNG(_ sender: Any?) {
+        syncTheme()
         let items = editor.selection.isEmpty ? editor.shapes : editor.selectedShapes
         guard let png = SketchExport.png(items, allShapes: editor.shapes, renderer: renderer, scale: 2) else { return }
         NSPasteboard.general.clearContents()
@@ -790,6 +810,7 @@ public final class SketchCanvasView: NSView, NSTextViewDelegate {
         finishTextEditing()
         editor.beginTextEditing(id)
         guard let shape = editor.shape(id) else { return }
+        syncTheme()
         let view = CanvasTextView(frame: .zero)
         view.delegate = self
         view.isRichText = true

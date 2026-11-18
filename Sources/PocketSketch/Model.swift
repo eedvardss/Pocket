@@ -195,6 +195,8 @@ public struct SketchPage: Codable, Equatable, Identifiable, Sendable {
     public var cameraX: CGFloat = 0
     public var cameraY: CGFloat = 0
     public var zoom: CGFloat = 1
+    /// The page's background colour as "#RRGGBB"; nil follows light/dark mode.
+    public var background: String?
 
     public init(id: String = "page:" + UUID().uuidString.lowercased(), name: String, shapes: [Shape] = []) {
         self.id = id
