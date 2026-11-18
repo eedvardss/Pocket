@@ -1,39 +1,100 @@
 # Pocket
 
-Open `Pocket.app`. Its menu bar icon contains **Download**, **Blackout**, **Convert**, **Organise Downloads**, and **Sort Notes**.
+A macOS menu bar app with small everyday utilities: **Download**, **Blackout**, **Convert**, **Sketch**, **Lyrics** and **Lock Keyboard**.
 
-Native AppKit interface for macOS 26, using `NSGlassEffectView` and `.glass` button bezels. Standard Edit-menu shortcuts support paste, copy, cut, select all, undo, and redo.
+Native AppKit/SwiftUI for macOS 26, with Liquid Glass windows and controls. Standard Edit-menu shortcuts (copy, paste, undo…) work in every window.
 
-## Behaviour
+## Features
 
-- Download: YouTube video/thumbnail; X and Instagram video/images. Paste a link and press Save. The ellipsis menu holds quality (Best, 2160p, 1440p, 1080p, 720p, 480p) and the save folder; preferences persist. Resolution choices cap the downloaded height at the selected value, choosing the best available stream within that limit. No browser sign-in or cookies are used. Links requiring authentication may fail.
-- Blackout: a SwiftUI glass interface shows only Open when empty. Open or paste an image, PDF data, or copied file with Command-V. The window fits the loaded page; navigation appears for multipage PDFs. Draw rectangles, undo if needed, save a copy. Images export as clean PNGs. PDFs export as new, image-only PDFs at 216 DPI: covered pixels are replaced and original text, annotations, attachments and metadata are not copied. Original files remain intact. Exported PDFs lose selectable text.
-- Convert: choose a file and type/select the output extension. Native image tools and hardware-assisted FFmpeg cover common jobs. The locally bundled p2r3 engine handles additional formats. A listed format is not a guarantee that every input has a meaningful conversion path to it.
-- Organisers: each action saves and resumes its own Codex session without opening a Codex window. Existing Codex sign-in is used. These sessions may appear in Codex history. Downloads moves new top-level files into categories, skips recent/partial files, and never replaces existing files. Notes moves notes within the same account, leaves body/attachments unchanged, and excludes locked/shared notes and shared destinations. macOS may request Notes automation permission on first use.
-- Organiser session IDs, results and move journals live in `~/Library/Application Support/Pocket/{downloads,notes}`. Notes text is sent to Codex to classify it. The app applies a validated plan; Codex itself runs read-only with unrelated plugins disabled.
+- **Download**: paste a YouTube, X or Instagram link and press Save. The ⋯ menu chooses **Video** or **Pictures** (post images, or a YouTube video’s thumbnail), the video quality cap (Best, 2160p … 480p) and the save folder. These choices are remembered. The saved file is shown in Finder. No browser cookies or sign-ins are used, so links that need an account may fail.
+- **Blackout**: open or paste (⌘V) an image, PDF, copied file or direct image link, drag rectangles over what to hide, then save a copy. Redaction is destructive: every page is flattened to pixels (216 DPI for PDFs) with the boxes burned in, and a new file is written. Text, annotations, links, attachments and metadata are not copied, and the export is re-checked for leftover text before it’s kept. The original is never modified. Exported PDFs have no selectable text.
+- **Convert**: choose a file and type or pick an output extension. Images go through ImageIO and audio/video through FFmpeg (hardware H.264). Everything else goes to the bundled [p2r3/convert](https://github.com/p2r3/convert) engine, which knows hundreds of formats. Existing files are never overwritten. A listed format isn’t a guarantee that every input has a path to it.
+- **Sketch**: a native infinite canvas. It has:
+  - **Pen and highlighter**: pressure from tablets, speed-simulated pressure for mouse and trackpad.
+  - **Shapes**: rectangle, ellipse, diamond and triangle, with text inside. Plus sticky notes, rich text (⌘B/⌘I/⌘U) and images (paste, drag in or insert).
+  - **Arrows and lines**: they attach to shapes and follow them, with straight, curved (drag the middle) and elbow routing and six arrowhead styles.
+  - **Eraser**: whole-shape, or partial (cuts strokes).
+  - **Styles**: hand-drawn, solid, dashed and dotted lines, four fills, four fonts, opacity.
+  - **Editing**: select, move, resize and rotate with snapping guides, group, lock, align, distribute, flip and reorder.
+  - **Canvas**: multiple pages, find (⌘F), dot grid with optional snapping, dark mode.
+  - **Export**: PNG, SVG and vector PDF, plus copy as PNG.
 
-## This Mac's dependencies
+  The drawing autosaves to `~/Library/Application Support/Pocket/Sketch/`, with rolling backups. A drawing from the old tldraw-based Sketch is imported automatically on first open, and the old file is left untouched. Press **?** for shortcuts. See `docs/SKETCH.md` for the research behind it.
+- **Lyrics**: a floating Spotify lyrics overlay with three sizes, playback controls and ±0.5 s timing. Only song metadata is sent, and only to LRCLIB. See `LYRICS-REVIEW.md`.
+- **Lock Keyboard**: blocks keyboard and media keys for two minutes so you can clean the keyboard. The mouse keeps working. It unlocks on Unlock, on closing the window, before sleep, when Pocket quits, or if macOS disables the event tap. It’s a cleaning aid, not a security lock. It needs Accessibility permission.
 
-Python at `/opt/homebrew/bin/python3`, FFmpeg at `/opt/homebrew/bin/ffmpeg`, Node at `~/.local/bin/node`, and the Codex binary in `/Applications/ChatGPT.app/Contents/Resources/codex`. Python packages and converter assets are bundled. This development build is ad-hoc signed for local use, not notarised for distribution.
+## Requirements
 
-## Sources and rebuilding
+- macOS 26.
+- **Download** needs Python 3.10 or newer (Homebrew’s `python3` works; macOS’s built-in 3.9 doesn’t). Its packages are bundled and work with any 3.10+ version, so Python upgrades don’t break it. YouTube also needs Node (`node` anywhere on the usual paths).
+- **Convert** uses FFmpeg for audio/video when it’s installed (`brew install ffmpeg`). Without it, those jobs fall back to the bundled converter.
 
-`Sources/` is the Swift app, `Resources/` contains local workers, and `ConverterSource/` contains the modified converter and its GPL-2.0 license. Changes add the native bridge, compact fallback page, cached format loading, and background-compatible conversion scheduling. Upstream: https://github.com/p2r3/convert
+Tools are found in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `/usr/bin` and `PATH`.
 
-`build.sh` rebuilds against the dependency staging folders in this task's `work/` directory. To rebuild the converter independently: install Bun, run `bun install` in `ConverterSource`, then `bun node_modules/vite/bin/vite.js build`. Its submodule sources are included.
+## Project layout
 
-Tests cover destructive redaction, rotated PDF pages, metadata removal, original preservation, conversion filename collisions, and organiser plan validation. The persistent Codex resume path was checked with synthetic filenames. No real Downloads or Notes organisation was triggered during development.
+| Path | What it is |
+| --- | --- |
+| `Sources/Pocket/` | The app: menu, windows and SwiftUI views, one folder per feature |
+| `Sources/PocketCore/` | UI-free logic: redaction, native conversion, download requests, lyrics parsing, tool lookup |
+| `Sources/PocketSketch/` | Sketch: document model, perfect-freehand port, renderer, arrows, editor, canvas view, export, tldraw import |
+| `Sources/PocketWeb/` | Serves the bundled converter page to WebKit under `pocket://app/…` and drives it |
+| `Resources/download.py` | The downloader (yt-dlp / gallery-dl), called with a JSON request on stdin |
+| `Resources/Fonts/` | Caveat Brush, Sketch's hand-drawn font (SIL OFL) |
+| `ConverterSource/` | The p2r3 converter (GPL-2.0) with Pocket’s bridge in `src/pocket.ts` |
+| `Tests/` | Swift unit and integration tests, plus `test_download.py` |
+| `requirements.txt` | Pinned Python packages for Download |
 
-### Sketch
+How the pieces talk:
 
-Sketch embeds the MIT-licensed `@tldraw/tldraw` 1.29.2 in a native WebKit window. All editor assets ship in Pocket. Drawing changes are saved atomically to `~/Library/Application Support/Pocket/sketch.json` and restored when Sketch opens. Native SwiftUI Liquid Glass toolbars control the embedded tldraw canvas. The web toolbars, multiplayer menu, and help/promotional menus are hidden. File import and export use macOS file panels. No account or current-SDK license key is needed for this pinned version. Its license is bundled as `TLDRAW-LICENSE`.
+- **Python** is used only for downloading. The app sends a typed `DownloadRequest` as JSON and gets back `{"path"}` or `{"error"}`.
+- **Sketch** is all native: one AppKit view draws with Core Graphics. The same drawing operations produce the screen, PNG, PDF and SVG, so exports match what you see.
+- **The converter** is a web page served from inside the app through a WebKit URL scheme. There’s no local web server. The converter runs in an off-screen web view. It fetches its input from `pocket://app/input/…` and posts results back as raw bytes to `pocket://app/output/…`, so nothing is base64-encoded.
 
-Rebuild the editor with `cd SketchSource && npm ci && npm run build`, then run `../build.sh`.
+## Building
 
-### Lock Keyboard
+```bash
+scripts/vendor-python.sh                                   # once: pinned Python packages → vendor/python
+(cd ConverterSource && bun install && bun node_modules/vite/bin/vite.js build)   # once: converter → ConverterSource/dist
+./build.sh                                                 # Swift build + assemble and sign Pocket.app
+```
 
-Choose **Lock Keyboard** from Pocket’s menu. Enable Pocket in macOS Accessibility settings when prompted, then choose the command again. Keyboard and media-key events are suppressed through a session event tap; mouse/trackpad input remains available. Click the floating **Unlock** button or close its window to unlock. It also unlocks after two minutes, before sleep, or when Pocket exits. A disabled event tap fails open. Hardware power/Touch ID actions and system-reserved keys may still work; this is a cleaning utility, not a security lock.
+`build.sh` checks that these exist and tells you which step is missing. You can also open `Package.swift` in Xcode.
 
-### Lyrics
+The converter’s format cache, `ConverterSource/public/cache.json`, is generated with `bun run cache:build` (it needs puppeteer). It’s kept in git so normal builds don’t need that step.
 
-Choose **Lyrics** to toggle the floating Spotify lyrics overlay. Allow Pocket to control Spotify in macOS Automation when prompted. Playback information is read locally; song metadata is sent only to LRCLIB to find synced lyrics. Closing the overlay stops polling. Playback controls and ±0.5-second timing adjustment are included. The feature uses Apple frameworks directly, without the upstream app or shortcut dependency. See `LYRICS-REVIEW.md` for provenance, network boundaries, licensing and verification limits.
+The build is ad-hoc signed for local use, not notarised for distribution.
+
+## Testing
+
+```bash
+swift test
+```
+
+```bash
+python3 -m unittest discover -s Tests
+```
+
+The Swift tests cover:
+- PDF and PNG redaction (text, annotations and metadata removed; rotated pages; exact pixel edges; originals preserved; locked PDFs)
+- Native conversion (never overwrites, alpha flattening, FFmpeg failure cleanup)
+- Download link validation
+- LRC parsing and lyrics matching
+- Clipboard reading
+- Subprocess pipe handling
+- Sketch:
+  - the freehand engine matches the original perfect-freehand output to 1e-6
+  - tldraw import
+  - rendering in every format and theme
+  - dashes and the hand-drawn style
+  - editing (undo, snapping, resize, rotate, partial erase, arrow binding, duplicate, groups, align, text, find)
+  - autosave recovery
+  - the canvas view driven by synthesized mouse, keyboard and scroll events
+
+The `PocketWebTests` integration tests load the real built converter through the URL scheme. They run a conversion, check error reporting, and check that files can’t be read from outside the page folder. They skip themselves if the converter isn’t built.
+
+Optional checks against a copy of an old tldraw drawing:
+
+```bash
+POCKET_TLDRAW_SAMPLE=/path/to/sketch-copy.json POCKET_RENDER_OUT=/tmp/out swift test --filter MigrationTests
+```

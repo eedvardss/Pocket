@@ -1,14 +1,56 @@
-import { ConversionOptions } from './main';
-import { LoadingToolsText } from './ui/AppState';
-import { effect } from '@preact/signals';
-const $=(id:string)=>document.getElementById(id)!;
-const from=$('from') as HTMLSelectElement,to=$('to') as HTMLSelectElement,file=$('file') as HTMLInputElement,go=$('go') as HTMLButtonElement;
-let options:any[]=[];let abort:AbortController|undefined;
-function list(select:HTMLSelectElement,entries:any[]){select.replaceChildren();const seen=new Set();for(const [format,handler] of entries){const key=format.format+' '+format.mime;if(seen.has(key))continue;seen.add(key);const o=document.createElement('option');o.value=String(options.findIndex(x=>x[0]===format&&x[1]===handler));o.textContent=format.name+' (.'+format.extension+')';select.append(o)}}
-function update(){const q=($('search') as HTMLInputElement).value.toLowerCase();list(to,options.filter(([f])=>f.to&&(f.name+' '+f.extension+' '+f.format).toLowerCase().includes(q)));go.disabled=!file.files?.length||!to.options.length}
-function detect(){const f=file.files?.[0];if(!f)return;let i=options.findIndex(([x])=>x.from&&x.extension.toLowerCase()===f.name.split('.').pop()?.toLowerCase());if(i<0)i=options.findIndex(([x])=>x.from&&x.mime===f.type);if(i>=0)from.value=String(i);go.disabled=!to.options.length}
-effect(()=>{if(LoadingToolsText.value!==undefined)return;options=[...ConversionOptions];list(from,options.filter(([f])=>f.from));update();detect();$('status').textContent='';});
-file.onchange=detect;$('search').oninput=update;
-go.onclick=async()=>{const f=file.files?.[0];if(!f)return;go.disabled=true;$('status').textContent='Converting…';abort=new AbortController();try{const [ff,fh]=options[Number(from.value)],[tf,th]=options[Number(to.value)];const result=await window.tryConvertByTraversing([{name:f.name,bytes:new Uint8Array(await f.arrayBuffer())}],{format:ff,handler:fh},{format:tf,handler:th},abort.signal);if(!result)throw Error('No working conversion path found.');for(const output of result.files){const reader=new FileReader();reader.onload=()=>{const data=String(reader.result).split(',')[1];const bridge=(window as any).webkit?.messageHandlers?.save;if(bridge)bridge.postMessage({name:output.name,data});else{const a=document.createElement('a');a.download=output.name;a.href=String(reader.result);a.click()}};reader.readAsDataURL(new Blob([output.bytes as BlobPart]));}$('status').textContent='Converted.';}catch(e){$('status').textContent=String(e);(window as any).webkit?.messageHandlers?.save?.postMessage({error:String(e)})}finally{go.disabled=false}};
-(window as any).pocketConvert=(name:string,base64:string,extension:string)=>{const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));const transfer=new DataTransfer();transfer.items.add(new File([bytes],name));file.files=transfer.files;detect();const target=options.findIndex(([f])=>f.to&&f.extension.toLowerCase()===extension.toLowerCase());if(target<0)throw Error('Unsupported output format: '+extension);to.value=String(target);go.click();};
-effect(()=>{if(LoadingToolsText.value===undefined){const formats=[...new Set([...ConversionOptions].filter(([f])=>f.to).map(([f])=>f.extension))].sort();(window as any).webkit?.messageHandlers?.save?.postMessage({formats});}});
+// Pocket's bridge to the converter. The page runs off-screen inside the app,
+// so it has no UI: the app calls window.pocketConvert and awaits the result.
+import { effect } from "@preact/signals";
+import { ConversionOptions } from "./main";
+import { LoadingToolsText } from "./ui/AppState";
+
+type Option = [any, any]; // [format, handler]
+
+let options: Option[] = [];
+
+const post = (message: unknown) => (window as any).webkit?.messageHandlers?.pocket?.postMessage(message);
+
+const extensionOf = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
+
+// Once every handler has loaded, report the output formats to the app.
+effect(() => {
+  if (LoadingToolsText.value !== undefined) return;
+  options = [...ConversionOptions] as Option[];
+  const formats = new Set(options.filter(([format]) => format.to).map(([format]) => format.extension.toLowerCase()));
+  post({ formats: [...formats].sort() });
+});
+
+/**
+ * Converts one file. The input is fetched from the app (`inputURL`) and every
+ * output is POSTed back to pocket://app/output/<name> as raw bytes.
+ * Resolves to the output file names; rejects with a readable message.
+ */
+(window as any).pocketConvert = async (inputURL: string, name: string, extension: string) => {
+  const from = options.find(([format]) => format.from && format.extension.toLowerCase() === extensionOf(name));
+  if (!from) throw new Error(`Pocket can’t read .${extensionOf(name)} files.`);
+  const to = options.find(([format]) => format.to && format.extension.toLowerCase() === extension.toLowerCase());
+  if (!to) throw new Error(`Pocket can’t write .${extension} files.`);
+
+  const response = await fetch(inputURL);
+  if (!response.ok) throw new Error("Couldn’t read the input file.");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+
+  const result = await (window as any).tryConvertByTraversing(
+    [{ name, bytes }],
+    { format: from[0], handler: from[1] },
+    { format: to[0], handler: to[1] },
+    new AbortController().signal,
+  );
+  if (!result) throw new Error(`No conversion path from .${extensionOf(name)} to .${extension}.`);
+
+  const saved: string[] = [];
+  for (const output of result.files) {
+    const upload = await fetch("pocket://app/output/" + encodeURIComponent(output.name), {
+      method: "POST",
+      body: output.bytes,
+    });
+    if (!upload.ok) throw new Error(await upload.text());
+    saved.push(output.name);
+  }
+  return saved;
+};

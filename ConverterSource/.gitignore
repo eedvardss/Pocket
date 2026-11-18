@@ -7,3 +7,7 @@ start.sh
 dist
 release
 cache.json
+
+# Pocket: the format cache is generated with puppeteer (bun run cache:build);
+# keep it in git so the app builds without that step.
+!public/cache.json

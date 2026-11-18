@@ -1,0 +1,4 @@
+Caveat Brush (Resources/Fonts/CaveatBrush.woff) is the hand-drawn font used by Sketch.
+Designed by Pablo Impallari (Impallari Type), distributed through Google Fonts.
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+The font may be used, bundled and redistributed with software; it may not be sold by itself.

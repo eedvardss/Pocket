@@ -1,8 +1,11 @@
 # Build output (regenerate with ./build.sh)
 /Pocket.app/
+/.build/
+/.swiftpm/
 
-# Dependencies
-node_modules/
+# Dependencies (see requirements.txt and scripts/vendor-python.sh)
+/vendor/
+node_modules
 
 # Python
 __pycache__/

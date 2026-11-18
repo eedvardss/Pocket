@@ -4,7 +4,7 @@ Reviewed upstream: https://github.com/EurFelux/Lyrisland at c8e11ad4121feca0ca81
 
 ## Included
 
-The local Spotify playback approach and LRC parsing/binary-search timing approach are adapted into Pocket's own source. `Lyrics.swift` owns the native SwiftUI overlay, typed AppleScript responses, fixed playback commands, one-second polling, interpolated timing, cancellation, and a bounded in-memory cache. `LyricsCore.swift` owns parsing, matching, and HTTPS lookup. No downloaded upstream executable or build script was run.
+The local Spotify playback approach and LRC parsing/binary-search timing approach are adapted into Pocket's own source. `Sources/Pocket/Lyrics/LyricsController.swift` owns the native SwiftUI overlay, typed AppleScript responses, fixed playback commands, one-second polling, interpolated timing, cancellation, and a bounded in-memory cache. `Sources/PocketCore/Lyrics.swift` owns parsing, matching, and HTTPS lookup. No downloaded upstream executable or build script was run.
 
 The adapted code retains upstream GPL-3.0 attribution and a bundled copy of its license. Treat the derivative integration as GPL-3.0 when redistributing; copying source does not remove upstream licensing obligations.
 
@@ -20,6 +20,6 @@ Select Lyrics to show/hide the top-of-screen island. The adapted upstream black 
 
 ## Verification and limits
 
-Compiled with Pocket. Synthetic tests cover timestamp fractions, repeated timestamps, blank instrumental breaks, offsets, invalid seconds, binary-search boundaries, and title/artist/duration mismatches. No full upstream security audit is claimed; the small integrated source was reviewed separately for network endpoints, command construction and lifetime/cancellation behavior. Live Spotify sync requires user-granted Automation permission.
+Compiled with Pocket. Synthetic tests (`Tests/PocketCoreTests/CoreTests.swift`, `LyricsTests`) cover timestamp fractions, repeated timestamps, blank instrumental breaks, offsets, invalid seconds, binary-search boundaries, and title/artist/duration mismatches. No full upstream security audit is claimed; the small integrated source was reviewed separately for network endpoints, command construction and lifetime/cancellation behavior. Live Spotify sync requires user-granted Automation permission.
 
 UI follow-up: live compact, expanded, and full layouts were inspected; Spotify artwork and active lyric highlighting displayed correctly. This matches the upstream core layout, but does not import its background themes, notch-wing geometry, or full settings suite.
