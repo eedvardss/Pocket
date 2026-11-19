@@ -1,6 +1,6 @@
 # Pocket
 
-A macOS menu bar app with small everyday utilities: **Download**, **Blackout**, **Convert**, **Sketch**, **Lyrics** and **Lock Keyboard**.
+A macOS menu bar app with small everyday utilities: **Download**, **Blackout**, **Convert**, **Sketch**, **Lyrics**, **Speed Test** and **Lock Keyboard**.
 
 Native AppKit/SwiftUI for macOS 26, with Liquid Glass windows and controls. Standard Edit-menu shortcuts (copy, paste, undo…) work in every window.
 
@@ -21,6 +21,7 @@ Native AppKit/SwiftUI for macOS 26, with Liquid Glass windows and controls. Stan
 
   The drawing autosaves to `~/Library/Application Support/Pocket/Sketch/`, with rolling backups. A drawing from the old tldraw-based Sketch is imported automatically on first open, and the old file is left untouched. Press **?** for shortcuts. See `docs/SKETCH.md` for the research behind it.
 - **Lyrics**: a floating Spotify lyrics overlay with three sizes, playback controls and ±0.5 s timing. Only song metadata is sent, and only to LRCLIB. See `LYRICS-REVIEW.md`.
+- **Speed Test**: measures download, upload, responsiveness (with Apple's Low/Medium/High rating) and idle latency, with live figures while it runs. It uses macOS's built-in `networkQuality` and Apple's servers, so there's no third-party service or account. Choose download and upload together (the default), one at a time, or just one direction. The last 10 results are kept, and each test shows how much data it used.
 - **Lock Keyboard**: blocks keyboard and media keys for two minutes so you can clean the keyboard. The mouse keeps working. It unlocks on Unlock, on closing the window, before sleep, when Pocket quits, or if macOS disables the event tap. It’s a cleaning aid, not a security lock. It needs Accessibility permission.
 
 ## Requirements
@@ -82,6 +83,7 @@ The Swift tests cover:
 - LRC parsing and lyrics matching
 - Clipboard reading
 - Subprocess pipe handling
+- Speed test progress parsing and results, plus the runner driven by a fake `networkQuality` (no network needed)
 - Sketch:
   - the freehand engine matches the original perfect-freehand output to 1e-6
   - tldraw import

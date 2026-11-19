@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Convert", #selector(convert), "")
         item("Sketch", #selector(sketch), "")
         item("Lyrics", #selector(toggleLyrics), "")
+        item("Speed Test", #selector(speedTest), "")
         menu.addItem(.separator())
         item("Lock Keyboard", #selector(lockKeyboard), "")
         menu.addItem(.separator())
@@ -78,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--convert") { convert() }
         if arguments.contains("--sketch") { sketch() }
         if arguments.contains("--lyrics") { toggleLyrics() }
+        if arguments.contains("--speedtest") { speedTest() }
     }
 
     private func show(_ key: String, make: () -> Panel) {
@@ -91,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func convert() { show("convert") { ConvertPanel() } }
     @objc func sketch() { show("sketch") { SketchPanel() } }
     @objc func toggleLyrics() { lyrics.toggle() }
+    @objc func speedTest() { show("speedtest") { SpeedTestPanel() } }
     @objc func lockKeyboard() { keyboardLock.start() }
     @objc func quit() { NSApp.terminate(nil) }
 }
