@@ -4,7 +4,7 @@
 
 **A native macOS menu bar app with small everyday utilities.**
 
-Download media, redact documents, convert files, sketch ideas, follow lyrics and test your connection, all from one icon in the menu bar.
+Download media, redact documents, convert files, sketch ideas, follow lyrics, test your connection and copy text without its formatting, all from one icon in the menu bar.
 
 ![macOS 26](https://img.shields.io/badge/macOS-26-black?logo=apple)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
@@ -37,6 +37,7 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics and
 | **Lyrics** | A floating, synced lyrics overlay for Spotify |
 | **Speed Test** | Measures download, upload, latency and responsiveness |
 | **Lock Keyboard** | Blocks the keyboard for two minutes while you clean it |
+| **Clean Copied Text** | Strips fonts, colours and links from text the moment you copy it |
 
 Every window uses native Liquid Glass controls. The standard editing shortcuts (⌘C, ⌘V, ⌘Z and so on) work throughout.
 
@@ -105,6 +106,17 @@ Blocks keyboard and media keys for two minutes while the mouse keeps working. It
 
 It is a cleaning aid, not a security lock, and needs Accessibility permission.
 
+### Clean Copied Text
+
+A menu toggle that removes formatting in the background. Copy styled text from a web page, email or document, and it pastes as plain text everywhere. It also removes invisible clutter: non-breaking spaces become normal spaces, and zero-width spaces and soft hyphens are dropped.
+
+It only acts on copies that carry formatting, and leaves these alone:
+- copies that include files or images
+- password managers' copies (anything marked private, per [nspasteboard.org](http://nspasteboard.org))
+- copies from apps whose content needs its structure: Numbers, Keynote, Excel, PowerPoint, Figma, Sketch and Passwords
+
+Whatever is on the clipboard when you turn it on is left as it is. If macOS asks whether Pocket may paste from other apps, allow it. You can change this later in System Settings › Privacy & Security › Paste from Other Apps.
+
 ## Requirements
 
 | Needed for | Requirement |
@@ -149,7 +161,7 @@ Pocket is a Swift package with four modules.
 | Path | Responsibility |
 | --- | --- |
 | `Sources/Pocket/` | The app: the menu bar item, windows and SwiftUI views, with one folder per feature |
-| `Sources/PocketCore/` | UI-free logic: redaction, native conversion, download requests, lyrics parsing, speed testing, tool lookup |
+| `Sources/PocketCore/` | UI-free logic: redaction, native conversion, download requests, lyrics parsing, speed testing, clipboard cleaning, tool lookup |
 | `Sources/PocketSketch/` | Sketch: the document model, a perfect-freehand port, the renderer, arrows, the editor, the canvas view, export |
 | `Sources/PocketWeb/` | Serves the bundled converter to WebKit under `pocket://app/…` and drives it |
 | `Resources/download.py` | The downloader (yt-dlp and gallery-dl), driven by a JSON request on stdin |
@@ -178,6 +190,7 @@ The Swift suite covers:
 - **Conversion:** no overwrites, alpha flattening, cleanup after FFmpeg failures.
 - **Download:** link validation and subprocess pipe handling.
 - **Lyrics:** LRC parsing and track matching.
+- **Clean Copied Text:** formatting removal on a private pasteboard, invisible-character cleanup, and every skip rule (images, files, password managers, excluded apps).
 - **Speed Test:** progress parsing and result building, plus the runner driven by a fake `networkQuality` (no network needed).
 - **Sketch:**
   - the freehand engine matches the reference perfect-freehand output to 1e-6
@@ -198,7 +211,7 @@ Pocket has no accounts, analytics or telemetry. It talks to the network only whe
 | Download | The link you paste, to the site it points to |
 | Lyrics | Song metadata only, to [LRCLIB](https://lrclib.net) |
 | Speed Test | Test traffic to Apple's `networkQuality` servers |
-| Convert, Blackout, Sketch | Nothing: all processing is local |
+| Convert, Blackout, Sketch, Clean Copied Text | Nothing: all processing is local |
 
 ## Third-party software
 

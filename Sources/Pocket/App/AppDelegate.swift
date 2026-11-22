@@ -1,10 +1,14 @@
 import Cocoa
+import PocketCore
 
 /// The menu bar item and its menu. Each feature window is created on first use and reused.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keyboardLock = KeyboardLock()
     private let lyrics = LyricsController()
+    private let clipboardCleaner = ClipboardCleaner()
+    private var cleanTextItem: NSMenuItem!
+    private static let cleanTextKey = "cleanCopiedText"
     private var statusItem: NSStatusItem!
     private var panels: [String: Panel] = [:]
 
@@ -16,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Pocket")
         statusItem.button?.toolTip = "Pocket"
         statusItem.menu = makeMenu()
+        if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
 
         openWindowsFromArguments()
     }
@@ -36,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Speed Test", #selector(speedTest), "")
         menu.addItem(.separator())
         item("Lock Keyboard", #selector(lockKeyboard), "")
+        cleanTextItem = NSMenuItem(title: "Clean Copied Text", action: #selector(toggleCleanText), keyEquivalent: "")
+        cleanTextItem.target = self
+        cleanTextItem.toolTip = "Removes fonts, colours and links from text as soon as you copy it, so it pastes as plain text"
+        menu.addItem(cleanTextItem)
         menu.addItem(.separator())
         item("Quit Pocket", #selector(quit), "q")
         return menu
@@ -95,5 +104,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleLyrics() { lyrics.toggle() }
     @objc func speedTest() { show("speedtest") { SpeedTestPanel() } }
     @objc func lockKeyboard() { keyboardLock.start() }
+    @objc func toggleCleanText() { setCleanText(!clipboardCleaner.isRunning) }
+
+    private func setCleanText(_ enable: Bool) {
+        var on = enable
+        if on, NSPasteboard.general.accessBehavior == .alwaysDeny {
+            explainClipboardAccess()
+            on = false
+        }
+        if on { clipboardCleaner.start() } else { clipboardCleaner.stop() }
+        cleanTextItem.state = on ? .on : .off
+        UserDefaults.standard.set(on, forKey: Self.cleanTextKey)
+    }
+
+    private func explainClipboardAccess() {
+        let alert = NSAlert()
+        alert.messageText = "Pocket can’t read the clipboard"
+        alert.informativeText = "To clean copied text, allow Pocket in System Settings › Privacy & Security › Paste from Other Apps."
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func quit() { NSApp.terminate(nil) }
 }
