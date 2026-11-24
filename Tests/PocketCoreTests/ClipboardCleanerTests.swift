@@ -44,6 +44,37 @@ final class ClipboardCleanerTests: XCTestCase {
         XCTAssertEqual(cleaner.cleanedCount, 1)
     }
 
+    private func copyRTFD(_ text: NSAttributedString) throws {
+        let data = try XCTUnwrap(text.rtfd(from: NSRange(location: 0, length: text.length)))
+        copyRichText(text.string)
+        board.setData(data, forType: .rtfd)
+    }
+
+    func testStripsRTFDThatHasNoAttachments() throws {
+        // Many apps put RTFD on the clipboard even for text alone.
+        let cleaner = makeCleaner()
+        try copyRTFD(NSAttributedString(string: "Huge", attributes: [.font: NSFont.systemFont(ofSize: 72)]))
+        XCTAssertTrue(cleaner.check())
+        XCTAssertNil(board.data(forType: .rtfd))
+        XCTAssertFalse(isFormatted, "no size, font or colour is left")
+        XCTAssertEqual(board.string(forType: .string), "Huge")
+    }
+
+    func testKeepsRTFDWithAnAttachment() throws {
+        let cleaner = makeCleaner()
+        let wrapper = FileWrapper(regularFileWithContents: Data("attached".utf8))
+        wrapper.preferredFilename = "note.txt"
+        let text = NSMutableAttributedString(string: "See ")
+        text.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: wrapper)))
+        try copyRTFD(text)
+        XCTAssertFalse(cleaner.check())
+        XCTAssertNotNil(board.data(forType: .rtfd))
+
+        copyRichText("broken")
+        board.setData(Data("not rtfd".utf8), forType: .rtfd)
+        XCTAssertFalse(cleaner.check(), "unreadable RTFD is kept")
+    }
+
     func testLeavesWhatWasCopiedBeforeStarting() {
         copyRichText("before")
         let cleaner = makeCleaner()
@@ -117,7 +148,7 @@ final class ClipboardCleanerTests: XCTestCase {
         XCTAssertEqual(TextCleanup.decision(types: [string, "public.rtf"], sourceApp: "com.microsoft.Word"), .clean)
         XCTAssertNotEqual(TextCleanup.decision(types: [string], sourceApp: nil), .clean)
         XCTAssertNotEqual(TextCleanup.decision(types: ["public.html"], sourceApp: nil), .clean, "no plain text to keep")
-        XCTAssertNotEqual(TextCleanup.decision(types: [string, "public.rtf", "com.apple.flat-rtfd"], sourceApp: nil), .clean)
+        XCTAssertEqual(TextCleanup.decision(types: [string, "public.rtf", "com.apple.flat-rtfd"], sourceApp: nil), .cleanUnlessAttachments)
         XCTAssertNotEqual(TextCleanup.decision(types: [string, "public.rtf"], sourceApp: "com.microsoft.Excel"), .clean)
     }
 }

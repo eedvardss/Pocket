@@ -8,10 +8,13 @@ public enum TextCleanup {
         "NeXT Rich Text Format v1.0 pasteboard type", "Apple HTML pasteboard type", "Apple Web Archive pasteboard type",
     ]
 
-    /// Copies that would lose something real if reduced to text: files, images, rich text with
-    /// attachments.
+    /// Rich text that can hold attachments. Many apps add it to text that has none, so its
+    /// presence alone doesn't mean there's an image to keep.
+    static let attachmentTypes: Set<String> = ["com.apple.flat-rtfd", "NeXT RTFD pasteboard type"]
+
+    /// Copies that would lose something real if reduced to text: files and images.
     static let preservedTypes: Set<String> = [
-        "public.file-url", "NSFilenamesPboardType", "com.apple.flat-rtfd", "NeXT RTFD pasteboard type",
+        "public.file-url", "NSFilenamesPboardType",
         "public.png", "public.tiff", "public.jpeg", "public.heic", "com.compuserve.gif", "com.adobe.pdf",
         "NSTIFFPboardType", "Apple PDF pasteboard type", "Apple PNG pasteboard type",
     ]
@@ -30,6 +33,8 @@ public enum TextCleanup {
 
     public enum Decision: Equatable {
         case clean
+        /// Clean only if its rich text turns out to have no attachments.
+        case cleanUnlessAttachments
         case skip(String)
     }
 
@@ -41,8 +46,15 @@ public enum TextCleanup {
         if let sourceApp, excluded.contains(sourceApp) { return .skip("excluded app") }
         guard present.contains(NSPasteboard.PasteboardType.string.rawValue) else { return .skip("no text") }
         if !present.isDisjoint(with: preservedTypes) { return .skip("has files or images") }
+        if !present.isDisjoint(with: attachmentTypes) { return .cleanUnlessAttachments }
         guard !present.isDisjoint(with: formattedTypes) else { return .skip("already plain") }
         return .clean
+    }
+
+    /// Whether RTFD data holds an image or file. Unreadable data counts as yes, so it's kept.
+    static func hasAttachments(rtfd data: Data) -> Bool {
+        guard let text = NSAttributedString(rtfd: data, documentAttributes: nil) else { return true }
+        return text.containsAttachments(in: NSRange(location: 0, length: text.length))
     }
 
     /// The text without invisible clutter: zero-width spaces, soft hyphens and byte-order marks
@@ -115,8 +127,15 @@ public final class ClipboardCleaner {
         guard change != lastChange else { return false }
         lastChange = change
         let types = pasteboard.types?.map(\.rawValue) ?? []
-        guard TextCleanup.decision(types: types, sourceApp: sourceApp()) == .clean,
-              let text = pasteboard.string(forType: .string) else { return false }
+        switch TextCleanup.decision(types: types, sourceApp: sourceApp()) {
+        case .skip:
+            return false
+        case .cleanUnlessAttachments:
+            guard let rtfd = pasteboard.data(forType: .rtfd), !TextCleanup.hasAttachments(rtfd: rtfd) else { return false }
+        case .clean:
+            break
+        }
+        guard let text = pasteboard.string(forType: .string) else { return false }
         // Something newer was copied while reading: leave it alone.
         guard pasteboard.changeCount == change else { return false }
         pasteboard.clearContents()

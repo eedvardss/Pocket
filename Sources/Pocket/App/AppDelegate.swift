@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Lock Keyboard", #selector(lockKeyboard), "")
         cleanTextItem = NSMenuItem(title: "Clean Copied Text", action: #selector(toggleCleanText), keyEquivalent: "")
         cleanTextItem.target = self
-        cleanTextItem.toolTip = "Removes fonts, colours and links from text as soon as you copy it, so it pastes as plain text"
+        cleanTextItem.toolTip = "Removes fonts, sizes, colours and links from text as soon as you copy it, so it pastes as plain text"
         menu.addItem(cleanTextItem)
         menu.addItem(.separator())
         item("Quit Pocket", #selector(quit), "q")

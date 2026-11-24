@@ -37,7 +37,7 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 | **Lyrics** | A floating, synced lyrics overlay for Spotify |
 | **Speed Test** | Measures download, upload, latency and responsiveness |
 | **Lock Keyboard** | Blocks the keyboard for two minutes while you clean it |
-| **Clean Copied Text** | Strips fonts, colours and links from text the moment you copy it |
+| **Clean Copied Text** | Strips fonts, sizes, colours and links from text the moment you copy it |
 
 Every window uses native Liquid Glass controls. The standard editing shortcuts (⌘C, ⌘V, ⌘Z and so on) work throughout.
 
