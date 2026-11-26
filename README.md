@@ -36,6 +36,7 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 | **Sketch** | An infinite canvas for freehand drawing, diagrams and notes |
 | **Lyrics** | A floating, synced lyrics overlay for Spotify |
 | **Speed Test** | Measures download, upload, latency and responsiveness |
+| **Mac Check** | Says in one sentence why your Mac is hot, slow or noisy, and what fills the disk |
 | **Lock Keyboard** | Blocks the keyboard for two minutes while you clean it |
 | **Clean Copied Text** | Strips fonts, sizes, colours and links from text the moment you copy it |
 
@@ -95,6 +96,16 @@ When it finishes, it shows:
 - responsiveness under load, with Apple's High, Medium or Low rating
 
 It uses macOS's built-in `networkQuality` against Apple's servers, so there is no third-party service or account. The last result is kept between launches.
+
+### Mac Check
+
+Pocket watches every running program for five seconds, then answers in one sentence: nothing unusual, which app is working hard, routine housekeeping such as Spotlight indexing or a Time Machine backup, heat, low memory, a nearly full disk or a worn battery.
+
+- **Busiest right now.** The top three, with each app's helper processes counted together and system services named in plain words. Ordinary apps get a **Quit** button, which asks the app to quit normally so it can still offer to save.
+- **Details.** Heat, memory, battery (charge, time left, health, cycles), free disk space and the background helpers that start by themselves.
+- **Find Big Stuff.** Measures the usual space hogs: Xcode build files and simulators, app and developer caches, Ollama models, Applications and the other folders in your home folder. Desktop, Documents, Downloads and media libraries are skipped, so macOS never asks for permission. Each row opens in Finder.
+
+Mac Check only reads. It never deletes, force-quits or asks for an admin password, and nothing leaves the Mac.
 
 ### Lock Keyboard
 
@@ -192,6 +203,7 @@ The Swift suite covers:
 - **Lyrics:** LRC parsing and track matching.
 - **Clean Copied Text:** formatting removal on a private pasteboard, invisible-character cleanup, and every skip rule (images, files, password managers, excluded apps).
 - **Speed Test:** progress parsing and result building, plus the runner driven by a fake `networkQuality` (no network needed).
+- **Mac Check:** `ps` parsing, helper-to-app grouping, the one-sentence rules, battery health, startup items, folder sizing (including folders it can't read), and the window in every state.
 - **Sketch:**
   - the freehand engine matches the reference perfect-freehand output to 1e-6
   - rendering in every format and theme
@@ -211,6 +223,7 @@ Pocket has no accounts, analytics or telemetry. It talks to the network only whe
 | Download | The link you paste, to the site it points to |
 | Lyrics | Song metadata only, to [LRCLIB](https://lrclib.net) |
 | Speed Test | Test traffic to Apple's `networkQuality` servers |
+| Mac Check | Nothing: it reads processes, sensors and folder sizes locally |
 | Convert, Blackout, Sketch, Clean Copied Text | Nothing: all processing is local |
 
 ## Third-party software

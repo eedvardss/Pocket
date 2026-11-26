@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardCleaner = ClipboardCleaner()
     private var cleanTextItem: NSMenuItem!
     private static let cleanTextKey = "cleanCopiedText"
-    private var statusItem: NSStatusItem!
+    private(set) var statusItem: NSStatusItem!
     private var panels: [String: Panel] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
 
         openWindowsFromArguments()
+        #if DEBUG
+        DemoTour.runIfRequested(self)
+        #endif
     }
 
     private func makeMenu() -> NSMenu {
@@ -39,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Sketch", #selector(sketch), "")
         item("Lyrics", #selector(toggleLyrics), "")
         item("Speed Test", #selector(speedTest), "")
+        item("Mac Check", #selector(macCheck), "")
         menu.addItem(.separator())
         item("Lock Keyboard", #selector(lockKeyboard), "")
         cleanTextItem = NSMenuItem(title: "Clean Copied Text", action: #selector(toggleCleanText), keyEquivalent: "")
@@ -89,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--sketch") { sketch() }
         if arguments.contains("--lyrics") { toggleLyrics() }
         if arguments.contains("--speedtest") { speedTest() }
+        if arguments.contains("--maccheck") { macCheck() }
     }
 
     private func show(_ key: String, make: () -> Panel) {
@@ -103,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func sketch() { show("sketch") { SketchPanel() } }
     @objc func toggleLyrics() { lyrics.toggle() }
     @objc func speedTest() { show("speedtest") { SpeedTestPanel() } }
+    @objc func macCheck() { show("maccheck") { MacCheckPanel() } }
     @objc func lockKeyboard() { keyboardLock.start() }
     @objc func toggleCleanText() { setCleanText(!clipboardCleaner.isRunning) }
 
