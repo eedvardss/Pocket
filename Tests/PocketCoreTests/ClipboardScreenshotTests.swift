@@ -113,7 +113,8 @@ final class ClipboardScreenshotTests: XCTestCase {
     // MARK: The watcher, with a fake namer
 
     func testNamesAScreenshotOnTheClipboard() async throws {
-        let namer = ClipboardScreenshotNamer(pasteboard: pasteboard, folder: folder, pasteRoots: [], pasteWindow: 1, namer: { _, _, _ in
+        let namer = ClipboardScreenshotNamer(pasteboard: pasteboard, folder: folder, pasteRoots: [], pasteWindow: 1,
+                                             captureContext: { ScreenshotReading.CaptureContext(app: "T3 Code (Beta)") }, namer: { _, _, _ in
             try? await Task.sleep(for: .milliseconds(300))
             return ScreenshotReading.Naming(name: "xcode-no-such-module-error", source: .model, caption: "")
         })
@@ -121,8 +122,8 @@ final class ClipboardScreenshotTests: XCTestCase {
         let task = namer.check()
         // Straight away, before any naming: a file with a temporary, findable name.
         let early = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-        XCTAssertTrue(early?.first?.lastPathComponent.hasPrefix("Screenshot ") ?? false, early?.description ?? "none")
-        XCTAssertTrue(early?.first?.lastPathComponent.contains(" ·p") ?? false)
+        let instant = try XCTUnwrap(early?.first?.lastPathComponent)
+        XCTAssertNotNil(instant.range(of: #"^screenshot-\d{2}\.\d{2}\.\d{2}\.png$"#, options: .regularExpression), instant)
         XCTAssertNotNil(pasteboard.data(forType: .png))
         let resultValue = await task?.value
         let result = try XCTUnwrap(resultValue)
@@ -194,7 +195,7 @@ final class ClipboardScreenshotTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let pasted = target.appendingPathComponent(temporary.lastPathComponent)
         try FileManager.default.copyItem(at: temporary, to: pasted)
-        // A file with the token but different content is not ours.
+        // A file with the same name but different content is not ours.
         let decoy = real.appendingPathComponent(temporary.deletingPathExtension().lastPathComponent + " copy.png")
         try Data("different".utf8).write(to: decoy)
         try await Task.sleep(for: .milliseconds(800))
@@ -213,16 +214,22 @@ final class ClipboardScreenshotTests: XCTestCase {
 
     func testPastedCopiesAreOnlyLookedForInOrdinaryFolders() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let renamer = PastedCopyRenamer(token: "pabcd", content: Data([1]), roots: [], ownFolder: folder, until: Date())
-        XCTAssertTrue(renamer.isAllowed(home + "/Desktop/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertTrue(renamer.isAllowed(home + "/Projects/app/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(home + "/Library/Messages/Attachments/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(home + "/Library/Containers/com.x/Data/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(home + "/.Trash/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(home + "/Documents/PrimumV2/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(home + "/Downloads/CostPocket/Screenshot 10.00.00 ·pabcd.png"))
-        XCTAssertFalse(renamer.isAllowed(folder.appendingPathComponent("Screenshot 10.00.00 ·pabcd.png").path), "Pocket's own copy")
-        XCTAssertFalse(renamer.isAllowed(home + "/Desktop/.Screenshot 10.00.00 ·pabcd.png.icloud"))
+        let renamer = PastedCopyRenamer(baseName: "screenshot-18.52.39", content: Data([1]), roots: [], ownFolder: folder, until: Date())
+        XCTAssertTrue(renamer.isCandidateName("screenshot-18.52.39.png"))
+        XCTAssertTrue(renamer.isCandidateName("screenshot-18.52.39 2.png"), "Finder's second paste")
+        XCTAssertTrue(renamer.isCandidateName("screenshot-18.52.39 copy.png"))
+        XCTAssertFalse(renamer.isCandidateName("screenshot-18.52.40.png"))
+        XCTAssertFalse(renamer.isCandidateName("my notes.png"))
+        XCTAssertFalse(renamer.isCandidateName("screenshot-18.52.39.jpg"))
+        XCTAssertTrue(renamer.isAllowed(home + "/Desktop/screenshot-18.52.39.png"))
+        XCTAssertTrue(renamer.isAllowed(home + "/Projects/app/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(home + "/Library/Messages/Attachments/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(home + "/Library/Containers/com.x/Data/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(home + "/.Trash/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(home + "/Documents/PrimumV2/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(home + "/Downloads/CostPocket/screenshot-18.52.39.png"))
+        XCTAssertFalse(renamer.isAllowed(folder.appendingPathComponent("screenshot-18.52.39.png").path), "Pocket's own copy")
+        XCTAssertFalse(renamer.isAllowed(home + "/Desktop/.screenshot-18.52.39.png.icloud"))
     }
 
     // MARK: Cleanup

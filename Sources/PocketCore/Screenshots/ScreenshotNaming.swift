@@ -67,7 +67,7 @@ public enum ScreenshotNaming {
     /// Filler words that make a name vague ("invoice-details", "npm-error-message").
     public static let vagueWords: Set<String> = [
         "details", "detail", "message", "messages", "info", "information", "title", "question", "comments", "content",
-        "screenshot", "screen", "image", "picture", "photo", "text", "page", "view", "window", "data", "item", "items",
+        "screen", "image", "picture", "photo", "text", "page", "view", "window", "data", "item", "items",
         "stuff", "thing",
     ]
 
@@ -80,20 +80,82 @@ public enum ScreenshotNaming {
         }
     }
 
-    /// For a name from the model: every word must come from the recognised text or from the model's own
-    /// caption of the picture (first four letters, so "icon" matches "icons"). Words with digits must appear
-    /// in the recognised text, and personal names are refused unless the text shows them.
-    public static func isGrounded(_ name: String, text: String, caption: String) -> Bool {
-        let textWords = slug(text, maximumWords: 5000, maximumLength: 200_000)?.split(separator: "-").map(String.init) ?? []
-        let captionWords = slug(caption, maximumWords: 500, maximumLength: 20_000)?.split(separator: "-").map(String.init) ?? []
-        let textSet = Set(textWords)
-        let stems = Set((textWords + captionWords).filter { $0.count >= 4 }.map { String($0.prefix(4)) })
-        let people = personalNames(in: caption).subtracting(textSet)
+    /// The privacy filter for a model's name. Its words may come from the model's own understanding,
+    /// but numbers must appear in the screenshot's text, and people's names (found in the model's own
+    /// phrase or caption) only if the text shows them. Emails never survive: "@" and dots aren't allowed in names.
+    public static func isPrivacySafe(_ name: String, phrase: String, text: String) -> Bool {
+        let textWords = Set(slug(text, maximumWords: 5000, maximumLength: 200_000)?.split(separator: "-").map(String.init) ?? [])
+        let people = personalNames(in: phrase).subtracting(textWords)
         return name.split(separator: "-").map(String.init).allSatisfy { word in
-            if word.contains(where: \.isNumber) { return textSet.contains(word) }
-            if people.contains(word) { return false }
-            return word.count < 4 || stems.contains(String(word.prefix(4)))
+            if word.contains(where: \.isNumber) { return textWords.contains(word) }
+            return !people.contains(word)
         }
+    }
+
+    /// Whether a name just repeats something the screenshot shows as a file name, slug or short quote
+    /// ("red-circle-on-blue-flag.png", 'Alamofire'), instead of saying what the screenshot is.
+    public static func copiesShownText(_ name: String, text: String) -> Bool {
+        let words = name.split(separator: "-").map(String.init)
+        guard !words.isEmpty else { return false }
+        // File names and kebab-case strings shown in the text: any two words in a row from one of them.
+        let tokenPattern = try! NSRegularExpression(pattern: #"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?:\.[A-Za-z0-9]{1,5})?|[A-Za-z0-9_\-]+\.(?:png|jpe?g|gif|heic|pdf|mov|mp4|txt|md|swift|js|ts|py|json|html?|zip)\b"#)
+        var pairs = Set<String>()
+        for match in tokenPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text), let token = slug(String(text[range]), maximumWords: 20, maximumLength: 200) else { continue }
+            let parts = token.split(separator: "-").map(String.init)
+            // Dates, numbers and short compounds ("2026-114", "Wi-Fi") aren't file names or slugs.
+            let isFile = String(text[range]).range(of: #"\.[A-Za-z0-9]{1,5}$"#, options: .regularExpression) != nil
+            let lettered = parts.filter { $0.contains(where: \.isLetter) }.count
+            guard isFile || lettered >= 3 || (lettered >= 2 && token.count >= 12) else { continue }
+            for index in 0..<max(0, parts.count - 1) { pairs.insert(parts[index] + "-" + parts[index + 1]) }
+        }
+        for index in 0..<max(0, words.count - 1) where pairs.contains(words[index] + "-" + words[index + 1]) { return true }
+        // A short quoted fragment that holds every meaningful word of the name.
+        let quotePattern = try! NSRegularExpression(pattern: #"[‘'“"`]([^‘'“"`’”\n]{1,60})[’'”"`]"#)
+        let meaningful = Set(words.filter { $0.count >= 3 })
+        guard !meaningful.isEmpty else { return false }
+        for match in quotePattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range(at: 1), in: text), let fragment = slug(String(text[range]), maximumWords: 6, maximumLength: 200) else { continue }
+            let fragmentWords = Set(fragment.split(separator: "-").map(String.init))
+            if fragmentWords.count <= 6, meaningful.isSubset(of: fragmentWords) { return true }
+        }
+        return false
+    }
+
+    /// Words for kinds of screens, allowed in a name even when the screenshot doesn't spell them out.
+    static let screenKinds = ["chat", "conversation", "editor", "code", "terminal", "settings", "preferences", "browser", "website",
+                              "document", "chart", "graph", "design", "photo", "error", "list", "table", "form", "map", "email",
+                              "calendar", "dashboard", "video", "game", "dialog", "menu", "report", "notes", "search", "files",
+                              "folder", "inbox", "invoice", "receipt", "login", "checkout", "diagram", "slides", "spreadsheet",
+                              "images", "icons", "buttons", "thumbnails", "logo", "layout", "boxes", "shapes", "colours", "colors",
+                              "blank", "empty", "background", "sidebar", "toolbar", "tabs", "cards", "grid", "bars", "lines"]
+
+    /// A model's name without filler words ("screen-limits-housekeeping" → "limits-housekeeping").
+    public static func dropVague(_ slug: String) -> String? {
+        let words = slug.split(separator: "-").map(String.init).filter { !vagueWords.contains($0) }
+        return words.isEmpty ? nil : words.joined(separator: "-")
+    }
+
+    /// Cleans a model's name: no repeated words, no dangling "and"/"of" at the ends.
+    public static func tidy(_ slug: String) -> String? {
+        var seen = Set<String>()
+        // Articles go everywhere: "plan for a screenshot app" → "plan-for-screenshot-app".
+        var words = slug.split(separator: "-").map(String.init).filter { !["a", "an", "the"].contains($0) }.filter { word in
+            // "file" and "files" count as the same word.
+            let key = word.hasSuffix("s") && word.count > 3 ? String(word.dropLast()) : word
+            return seen.insert(key).inserted
+        }
+        let dangling: Set<String> = ["and", "or", "of", "with", "for", "the", "to", "in", "on", "a", "an", "from", "about",
+                                     "one", "two", "three", "four", "five", "six", "several", "many", "some"]
+        while let first = words.first, dangling.contains(first) { words.removeFirst() }
+        while let last = words.last, dangling.contains(last) { words.removeLast() }
+        return words.isEmpty ? nil : words.joined(separator: "-")
+    }
+
+    /// "T3 Code (Beta)" → "t3-code", "Google Chrome" → "google-chrome".
+    public static func appSlug(_ app: String) -> String? {
+        let plain = app.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+        return slug(plain, maximumWords: 3, maximumLength: 30)
     }
 
     /// Lowercased, folded words NaturalLanguage tags as people's names.
@@ -149,7 +211,7 @@ public enum ScreenshotNaming {
 
     /// "Figma" at 16:37 on 27 November → "figma-2026-11-27-16-37".
     public static func appName(_ app: String, date: Date, timeZone: TimeZone = .current) -> String? {
-        guard let appSlug = slug(app, maximumWords: 3, maximumLength: 30) else { return nil }
+        guard let appSlug = appSlug(app) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone

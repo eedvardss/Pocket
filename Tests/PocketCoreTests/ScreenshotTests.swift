@@ -83,9 +83,9 @@ final class ScreenshotNamingTests: XCTestCase {
 
     func testModelNamesMustBeGroundedAndSpecific() {
         let text = "Your order has shipped\nOrder #48213\nArrives Monday"
-        XCTAssertTrue(ScreenshotNaming.isGrounded("order-shipped-monday", in: text))
-        XCTAssertFalse(ScreenshotNaming.isGrounded("order-shipped-alamosh", in: text), "an invented word is rejected")
-        XCTAssertTrue(ScreenshotNaming.isGrounded("slack-new-icon", in: "Slack\nCan we ship the new icons?"), "other endings are fine")
+        XCTAssertTrue(ScreenshotNaming.isPrivacySafe("order-shipped-monday", phrase: "order shipped Monday", text: text))
+        XCTAssertFalse(ScreenshotNaming.isPrivacySafe("order-48214-shipped", phrase: "order 48214 shipped", text: text), "a number the text doesn't show")
+        XCTAssertTrue(ScreenshotNaming.isPrivacySafe("order-48213-shipped", phrase: "order 48213 shipped", text: text))
         XCTAssertFalse(ScreenshotNaming.isSpecific("invoice-details"))
         XCTAssertTrue(ScreenshotNaming.isSpecific("invoice-number-2026-114"))
     }
@@ -441,15 +441,49 @@ enum WordlessScreenshot {
 }
 
 final class ScreenshotPictureTests: XCTestCase {
-    func testModelNamesMayUseWordsFromTheCaption() {
-        XCTAssertTrue(ScreenshotNaming.isGrounded("red-circle-blue", text: "", caption: "A red circle on a blue background."))
-        XCTAssertFalse(ScreenshotNaming.isGrounded("green-square", text: "", caption: "A red circle on a blue background."),
-                       "words must come from the caption or the text")
-        XCTAssertFalse(ScreenshotNaming.isGrounded("invoice-2026-114", text: "Invoice", caption: "An invoice numbered 2026-114."),
+    func testModelNamesOnlyPassThePrivacyFilter() {
+        XCTAssertTrue(ScreenshotNaming.isPrivacySafe("youtube-video-of-bunnies", phrase: "YouTube video of bunnies", text: ""),
+                      "topic words may come from the model's understanding")
+        XCTAssertFalse(ScreenshotNaming.isPrivacySafe("invoice-2026-114", phrase: "invoice 2026-114", text: "Invoice"),
                        "numbers must be in the recognised text")
-        XCTAssertTrue(ScreenshotNaming.isGrounded("invoice-2026-114", text: "Invoice number 2026-114", caption: "An invoice."))
-        XCTAssertFalse(ScreenshotNaming.isGrounded("emily-johnson-profile", text: "Profile", caption: "The profile page of Emily Johnson."),
+        XCTAssertTrue(ScreenshotNaming.isPrivacySafe("invoice-2026-114", phrase: "invoice 2026-114", text: "Invoice number 2026-114"))
+        XCTAssertFalse(ScreenshotNaming.isPrivacySafe("emily-johnson-profile-page", phrase: "Emily Johnson profile page", text: "Profile"),
                        "a person's name the text doesn't show is refused")
+    }
+
+    func testNamesThatCopyShownFileNamesOrQuotesAreRefused() async {
+        let chat = ["Pocket report", "| Red circle, no text | 0.06 s | red-circle-on-blue-flag.png | model |",
+                    "Fix the naming of clipboard screenshots", "No such module 'Alamofire'"].map { ScreenshotNaming.Line(text: $0, confidence: 0.9) }
+        let text = chat.map(\.text).joined(separator: "\n")
+        XCTAssertTrue(ScreenshotNaming.copiesShownText("red-circle-on-blue-flag", text: text), "a file name in the text")
+        XCTAssertTrue(ScreenshotNaming.copiesShownText("red-circle-web-app", text: text), "two words in a row from it")
+        XCTAssertTrue(ScreenshotNaming.copiesShownText("alamofire", text: text), "one short quote")
+        XCTAssertFalse(ScreenshotNaming.copiesShownText("chat-screenshot-naming", text: text))
+        XCTAssertFalse(ScreenshotNaming.copiesShownText("no-such-module-alamofire", text: text), "words beyond the quote are fine")
+        XCTAssertFalse(ScreenshotNaming.copiesShownText("invoice-number-2026-114", text: "Invoice number 2026-114"), "numbers aren't file names")
+        XCTAssertFalse(ScreenshotNaming.copiesShownText("settings-wi-fi", text: "Wi-Fi"))
+
+        let parrot: ScreenshotReading.Describer = { _, _, _ in .init(caption: "A chat window with a report table.", name: "red-circle-on-blue-flag") }
+        let named = await ScreenshotReading.name(for: chat, captured: Date(), frontmostApp: "T3 Code (Beta)", describe: parrot)
+        XCTAssertFalse(named.name.contains("red-circle"), named.name)
+        XCTAssertFalse(named.name.hasPrefix("t3-code"), "no app prefix: \(named.name)")
+
+        let good: ScreenshotReading.Describer = { _, _, _ in .init(caption: "", name: "Plan for a screenshot naming app and") }
+        let fine = await ScreenshotReading.name(for: chat, captured: Date(), frontmostApp: "T3 Code (Beta)", describe: good)
+        XCTAssertEqual(fine.name, "plan-for-screenshot-naming-app", "a person's description; articles and a dangling “and” go")
+        XCTAssertEqual(fine.source, .model)
+    }
+
+    func testTidy() {
+        XCTAssertEqual(ScreenshotNaming.tidy("file-list-files-and"), "file-list")
+        XCTAssertEqual(ScreenshotNaming.tidy("the-flight-booking"), "flight-booking")
+        XCTAssertEqual(ScreenshotNaming.tidy("bar-chart-with-five"), "bar-chart")
+        XCTAssertNil(ScreenshotNaming.tidy("and-of"))
+    }
+
+    func testAppNames() {
+        XCTAssertEqual(ScreenshotNaming.appSlug("T3 Code (Beta)"), "t3-code")
+        XCTAssertEqual(ScreenshotNaming.appSlug("Google Chrome"), "google-chrome")
     }
 
     func testCaptionsLoseIdentifiers() {
@@ -468,17 +502,17 @@ final class ScreenshotPictureTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 16, minute: 37, second: 5))!
-        let good: ScreenshotReading.Describer = { _, _ in .init(caption: "A red circle on a blue background.", name: "red-circle-on-blue") }
-        let invented: ScreenshotReading.Describer = { _, _ in .init(caption: "A red circle on a blue background.", name: "logo-for-acme-2027") }
-        let none: ScreenshotReading.Describer = { _, _ in nil }
+        let good: ScreenshotReading.Describer = { _, _, _ in .init(caption: "A red circle on a blue background.", name: "red-circle-on-blue") }
+        let invented: ScreenshotReading.Describer = { _, _, _ in .init(caption: "A red circle on a blue background.", name: "logo-for-acme-2027") }
+        let none: ScreenshotReading.Describer = { _, _, _ in nil }
 
         let model = await ScreenshotReading.name(for: [], captured: date, frontmostApp: "Figma", describe: good)
-        XCTAssertEqual(model.name, "red-circle-on-blue")
+        XCTAssertEqual(model.name, "red-circle-on-blue", "the name says what it's about; the app isn't added")
         XCTAssertEqual(model.source, .model)
         XCTAssertEqual(model.caption, "A red circle on a blue background.")
 
         let fromCaption = await ScreenshotReading.name(for: [], captured: date, frontmostApp: "Figma", describe: invented)
-        XCTAssertEqual(fromCaption.name, "red-circle-blue-background", "an invented name gives way to the caption's own words")
+        XCTAssertEqual(fromCaption.name, "red-circle-blue-background", "a name with an unshown number gives way to the caption's words")
         XCTAssertEqual(ScreenshotNaming.captionName("A bar chart with five bars of different heights."), "bar-chart-five-bars")
         XCTAssertEqual(fromCaption.source, .caption)
 
@@ -491,7 +525,7 @@ final class ScreenshotPictureTests: XCTestCase {
 
         // Text in a language the model doesn't know is named by the rules, but the caption is kept for search.
         let latvian = [ScreenshotNaming.Line(text: "Lekcija atcelta", confidence: 0.9), ScreenshotNaming.Line(text: "Šodien nebūs", confidence: 0.9)]
-        let mixed = await ScreenshotReading.name(for: latvian, captured: date, describe: { _, _ in .init(caption: "A notice on a white page.", name: "notice-white-page") })
+        let mixed = await ScreenshotReading.name(for: latvian, captured: date, describe: { _, _, _ in .init(caption: "A notice on a white page.", name: "notice-white-page") })
         XCTAssertEqual(mixed.name, "lekcija-atcelta")
         XCTAssertEqual(mixed.caption, "A notice on a white page.")
     }
@@ -531,7 +565,7 @@ final class ScreenshotPictureTests: XCTestCase {
             since: Date().addingTimeInterval(-60), customPrefix: nil,
             reader: { _ in [] },
             namer: { _, lines, captured, app, _ in
-                await ScreenshotReading.name(for: lines, captured: captured, frontmostApp: app, describe: { _, _ in nil })
+                await ScreenshotReading.name(for: lines, captured: captured, frontmostApp: app, describe: { _, _, _ in nil })
             },
             frontmostApp: { "Figma" }, settle: { _ in true })
         await service.scan()

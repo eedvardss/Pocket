@@ -153,7 +153,8 @@ public actor ScreenshotService {
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         // The app in front right after a screenshot is the one it was taken in; for older files nobody knows.
-        let justTaken = Date().timeIntervalSince(ScreenshotFolder.creationDate(url) ?? .distantPast) < 30
+        // Screenshots already there when asked to read them (allowRename false) have no known app.
+        let justTaken = allowRename && Date().timeIntervalSince(ScreenshotFolder.creationDate(url) ?? .distantPast) < 30
         let app = justTaken ? await frontmostApp() : nil
         guard await settle(url), FileManager.default.fileExists(atPath: url.path) else { return nil }
 

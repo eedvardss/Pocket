@@ -88,6 +88,8 @@ public enum ClipboardScreenshots {
         let url = folder.appendingPathComponent(fileName)
         try png.write(to: url, options: .withoutOverwriting)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        // Marks Pocket's own copy (the file name stays clean).
+        _ = "1".withCString { setxattr(url.path, "lv.edvards.pocket.clipboard-screenshot", $0, 1, 0, 0) }
         return url
     }
 
@@ -110,10 +112,11 @@ public enum ClipboardScreenshots {
 
 /// Watches the clipboard and names screenshots that land on it.
 ///
-/// A screenshot gets a file straight away, under a temporary name with a token
-/// ("Screenshot 16.10.03 ·p3f9a.png"), so pasting right after taking it already gives a file. When the
-/// real name is ready (1–2 s), the clipboard switches to `<name>.png`, and copies that were already pasted
-/// into folders in Finder are found by their token and content and renamed in place for two minutes.
+/// A screenshot gets a file straight away, named by the time ("screenshot-18.52.39.png"), so pasting right
+/// after taking it already gives a sensible file. When the full
+/// name is ready (about a second), the clipboard switches to `<name>.png`, and copies that were already
+/// pasted into folders in Finder are found by that name and their exact content and renamed in place for
+/// two minutes.
 /// Uploads into web pages or chat apps can't be renamed afterwards: they keep the name they were pasted with.
 @MainActor
 public final class ClipboardScreenshotNamer {
@@ -129,25 +132,35 @@ public final class ClipboardScreenshotNamer {
         public var rewritten: Bool
     }
 
-    /// The temporary name: the time plus a token that makes pasted copies easy to find.
-    public static func temporaryName(token: String, date: Date = Date()) -> String {
+    /// The instant name, good enough to paste with: "screenshot-18.52.39".
+    public static func instantName(date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "HH.mm.ss"
-        return "Screenshot \(formatter.string(from: date)) ·\(token)"
+        return "screenshot-\(formatter.string(from: date))"
     }
 
-    public static func newToken() -> String {
-        let letters = Array("abcdefghjkmnpqrstuvwxyz23456789")
-        return "p" + String((0..<4).map { _ in letters.randomElement()! })
+    /// The app in front and, if macOS shares it without extra permission, its front window's title.
+    public static func captureContext() -> ScreenshotReading.CaptureContext {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !["com.apple.screencaptureui", "com.apple.Screenshot", "com.apple.screenshot.launcher"].contains(app.bundleIdentifier ?? "")
+        else { return .none }
+        // Window titles are only listed for apps with Screen Recording permission; otherwise the name is missing.
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let title = windows.first {
+            ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0
+        }?[kCGWindowName as String] as? String
+        return ScreenshotReading.CaptureContext(app: app.localizedName, windowTitle: title?.isEmpty == false ? title : nil)
     }
 
     private let pasteboard: NSPasteboard
     private let folder: URL
     private let useModel: () -> Bool
     /// (PNG, app in front, use the model) → name.
-    public typealias Namer = @Sendable (Data, String?, Bool) async -> ScreenshotReading.Naming
+    public typealias Namer = @Sendable (Data, ScreenshotReading.CaptureContext, Bool) async -> ScreenshotReading.Naming
     private let namer: Namer
+    private let captureContext: @MainActor () -> ScreenshotReading.CaptureContext
     /// Where pasted copies are looked for (the home folder), and for how long.
     private let pasteRoots: [URL]
     private let pasteWindow: TimeInterval
@@ -163,25 +176,37 @@ public final class ClipboardScreenshotNamer {
     public init(pasteboard: NSPasteboard = .general, folder: URL = ClipboardScreenshots.defaultFolder,
                 pasteRoots: [URL] = [FileManager.default.homeDirectoryForCurrentUser], pasteWindow: TimeInterval = 120,
                 useModel: @escaping () -> Bool = { true },
-                namer: @escaping Namer = { await ClipboardScreenshotNamer.name(png: $0, frontmostApp: $1, useModel: $2) }) {
+                captureContext: @escaping @MainActor () -> ScreenshotReading.CaptureContext = { ClipboardScreenshotNamer.captureContext() },
+                namer: @escaping Namer = { await ClipboardScreenshotNamer.name(png: $0, context: $1, useModel: $2) }) {
         self.pasteboard = pasteboard
         self.folder = folder
         self.pasteRoots = pasteRoots
         self.pasteWindow = pasteWindow
         self.useModel = useModel
         self.namer = namer
+        self.captureContext = captureContext
         lastSeen = pasteboard.changeCount
     }
 
     /// Reads the image's text, then names it with the picture and text, as for screenshot files.
-    public nonisolated static func name(png: Data, frontmostApp: String?, useModel: Bool) async -> ScreenshotReading.Naming {
+    public nonisolated static func name(png: Data, context: ScreenshotReading.CaptureContext, useModel: Bool) async -> ScreenshotReading.Naming {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return ScreenshotReading.Naming(name: ScreenshotNaming.dateName(date: Date()), source: .date, caption: "")
         }
         let lines = (try? ScreenshotReading.recognizeText(in: image)) ?? []
-        return await ScreenshotReading.name(for: lines, image: useModel ? image : nil, captured: Date(), frontmostApp: frontmostApp,
-                                            useModel: useModel)
+        // With enough text, the name alone (no caption) is checked against that text and takes about half as
+        // long; clipboard screenshots aren't kept for search. A picture with little text needs the caption
+        // to check the name against.
+        let words = lines.reduce(0) { $0 + $1.text.split(separator: " ").count }
+        let withCaption = words < 4
+        let quick = await ScreenshotReading.name(for: lines, image: useModel ? image : nil, captured: Date(), frontmostApp: context.app,
+                                                 windowTitle: context.windowTitle, useModel: useModel,
+                                                 describe: { await ScreenshotReading.modelReading(image: $0, lines: $1, context: $2, withCaption: withCaption) })
+        // Nothing better than the app or the date: one more try, with a caption to check the name against.
+        guard useModel, !withCaption, [.app, .date].contains(quick.source) else { return quick }
+        return await ScreenshotReading.name(for: lines, image: image, captured: Date(), frontmostApp: context.app, windowTitle: context.windowTitle,
+                                            describe: { await ScreenshotReading.modelReading(image: $0, lines: $1, context: $2, withCaption: true) })
     }
 
     public func start() {
@@ -215,37 +240,39 @@ public final class ClipboardScreenshotNamer {
         guard let png = original.first(where: { $0.0 == .png })?.1 else { return nil }
         let started = Date()
 
-        // 1. A file under a temporary, findable name, right away.
-        let token = Self.newToken()
-        guard let temporary = try? ClipboardScreenshots.save(png, name: Self.temporaryName(token: token, date: started), in: folder),
+        // 1. Where it was taken, captured now, while that app is still in front.
+        let context = captureContext()
+        // 2. A file with a sensible name right away: the app and the time.
+        let instant = Self.instantName(date: started)
+        guard let temporary = try? ClipboardScreenshots.save(png, name: instant, in: folder),
               let firstWrite = ClipboardScreenshots.rewrite(pasteboard, ifStill: count, original: original, file: temporary) else { return nil }
         ownWrites.insert(firstWrite)
         lastSeen = firstWrite
         let fileSeconds = Date().timeIntervalSince(started)
 
-        // 2. Watch for copies pasted into folders while the name is being worked out.
-        let watcher = PastedCopyRenamer(token: token, content: png, roots: pasteRoots, ownFolder: folder, until: started.addingTimeInterval(pasteWindow))
+        // 3. Watch for copies pasted into folders while the name is being worked out.
+        let watcher = PastedCopyRenamer(baseName: temporary.deletingPathExtension().lastPathComponent, content: png, roots: pasteRoots,
+                                        ownFolder: folder, since: started, until: started.addingTimeInterval(pasteWindow))
         watcher.onRenamed = { [weak self] renamed in
             Task { @MainActor in self?.onRenamedCopies(renamed) }
         }
         watcher.start()
         watchers.append(watcher)
 
-        let app = ScreenshotService.currentFrontmostApp()
         let useModel = useModel()
         let namer = namer
         let folder = folder
         let window = pasteWindow
         return Task {
-            let naming = await namer(png, app, useModel)
-            // 3. The well-named file, and the clipboard pointing at it if nothing else was copied meanwhile.
+            let naming = await namer(png, context, useModel)
+            // 4. The well-named file, and the clipboard pointing at it if nothing else was copied meanwhile.
             guard let named = try? ClipboardScreenshots.save(png, name: naming.name, in: folder) else { return nil }
             let secondWrite = ClipboardScreenshots.rewrite(pasteboard, ifStill: firstWrite, original: original, file: named)
             if let secondWrite {
                 ownWrites.insert(secondWrite)
                 lastSeen = secondWrite
             }
-            // 4. Copies already pasted into folders get the name too.
+            // 5. Copies already pasted into folders get the name too.
             watcher.setName(named.deletingPathExtension().lastPathComponent)
             // The temporary file may still be read by a paste in progress; it goes when the watch ends.
             Task {
@@ -265,11 +292,13 @@ public final class ClipboardScreenshotNamer {
 }
 
 /// Finds copies of a clipboard screenshot pasted into folders (Finder copies the file under the same name)
-/// and renames them once the good name is known. Only files whose name has the token, whose content is
-/// exactly the screenshot, and which aren't in Library, app containers, the Trash, iCloud placeholders or
+/// and renames them once the good name is known. Only files whose name starts with the instant name
+/// (Finder may add " 2" or " copy"), that were created after the screenshot, whose content is exactly the
+/// screenshot, and which aren't in Library, app containers, the Trash, iCloud placeholders or
 /// Primum/CostPocket folders are touched; nothing is ever overwritten.
 public final class PastedCopyRenamer: @unchecked Sendable {
-    private let token: String
+    private let baseName: String
+    private let since: Date
     private let digest: Data
     private let size: Int
     private let roots: [URL]
@@ -282,8 +311,9 @@ public final class PastedCopyRenamer: @unchecked Sendable {
     private var renamed: [(URL, URL)] = []
     public var onRenamed: ([(URL, URL)]) -> Void = { _ in }
 
-    public init(token: String, content: Data, roots: [URL], ownFolder: URL, until deadline: Date) {
-        self.token = token
+    public init(baseName: String, content: Data, roots: [URL], ownFolder: URL, since: Date = .distantPast, until deadline: Date) {
+        self.baseName = baseName
+        self.since = since.addingTimeInterval(-2)
         digest = Data(SHA256.hash(data: content))
         size = content.count
         self.roots = roots
@@ -336,7 +366,7 @@ public final class PastedCopyRenamer: @unchecked Sendable {
     /// Paths FSEvents reported (also called directly by tests).
     func saw(_ paths: [String]) {
         dispatchPrecondition(condition: .onQueue(queue))
-        for path in paths where (path as NSString).lastPathComponent.contains("·" + token) && isAllowed(path) {
+        for path in paths where isCandidateName((path as NSString).lastPathComponent) && isAllowed(path) {
             found.insert(path)
         }
         renameFound()
@@ -348,6 +378,13 @@ public final class PastedCopyRenamer: @unchecked Sendable {
 
     /// Waits for queued work (tests).
     public func flush() { queue.sync {} }
+
+    /// "screenshot-18.52.39.png", or Finder's "screenshot-18.52.39 2.png" / "… copy.png".
+    func isCandidateName(_ fileName: String) -> Bool {
+        let stem = (fileName as NSString).deletingPathExtension
+        return (fileName as NSString).pathExtension.lowercased() == "png"
+            && (stem == baseName || stem.hasPrefix(baseName + " ") || stem.hasPrefix(baseName + "-"))
+    }
 
     func isAllowed(_ path: String) -> Bool {
         let lowered = path.lowercased()
@@ -366,7 +403,7 @@ public final class PastedCopyRenamer: @unchecked Sendable {
         for path in found {
             let url = URL(fileURLWithPath: path)
             // Gone, or renamed by someone else: nothing to do.
-            guard FileManager.default.fileExists(atPath: path), url.lastPathComponent.contains("·" + token) else {
+            guard FileManager.default.fileExists(atPath: path), isCandidateName(url.lastPathComponent) else {
                 found.remove(path)
                 continue
             }
@@ -391,8 +428,9 @@ public final class PastedCopyRenamer: @unchecked Sendable {
 
     /// Only the screenshot itself: same size and same SHA-256, and not an iCloud placeholder.
     private func matches(_ url: URL) -> Bool {
-        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-        guard values?.isRegularFile == true, values?.fileSize == size else { return false }
+        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+                                                       .creationDateKey])
+        guard values?.isRegularFile == true, values?.fileSize == size, (values?.creationDate ?? .distantPast) >= since else { return false }
         if values?.isUbiquitousItem == true, values?.ubiquitousItemDownloadingStatus != .current { return false }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
         return Data(SHA256.hash(data: data)) == digest
