@@ -134,7 +134,7 @@ public enum UnnamedScreenshots {
             } catch {
                 states[name] = .denied
             }
-            unnamedLog.info("access \(name, privacy: .public): \(states[name]!.rawValue, privacy: .public)")
+            unnamedLog.notice("access \(name, privacy: .public): \(states[name]!.rawValue, privacy: .public)")
         }
         return states
     }
@@ -144,7 +144,7 @@ public enum UnnamedScreenshots {
     public static func scanAllowed(home: URL, access: [String: FolderAccess]) -> [URL] {
         let blocked = Set(protectedFolders.filter { access[$0] != .granted }.map { canonical(home.appendingPathComponent($0)) })
         let found = scan(home, home: home, skipping: blocked)
-        unnamedLog.info("disk walk found \(found.count, privacy: .public), skipping \(blocked.count, privacy: .public) protected folders")
+        unnamedLog.notice("disk walk found \(found.count, privacy: .public), skipping \(blocked.count, privacy: .public) protected folders")
         return found
     }
 
@@ -275,7 +275,7 @@ public final class UnnamedScreenshotFinder {
 
     public func start() {
         guard query == nil else { return }
-        unnamedLog.info("query start, scope home")
+        unnamedLog.notice("query start, scope home")
         let query = NSMetadataQuery()
         query.searchScopes = [home]
         let names = ["Screenshot*", "Screen Shot*", "Ekrānuzņēmums*", "screenshot-*"]
@@ -312,10 +312,10 @@ public final class UnnamedScreenshotFinder {
                 found.append(url)
             }
         }
-        unnamedLog.info("query results \(query.resultCount, privacy: .public), unnamed \(found.count, privacy: .public)")
+        unnamedLog.notice("query results \(query.resultCount, privacy: .public), unnamed \(found.count, privacy: .public)")
         for folder in UnnamedScreenshots.folders(found) {
             let label = folder.url.pathComponents.suffix(2).joined(separator: "/")
-            unnamedLog.info("folder …/\(label, privacy: .public): \(folder.count, privacy: .public)")
+            unnamedLog.notice("folder …/\(label, privacy: .public): \(folder.count, privacy: .public)")
         }
         files = found
         changed(found)

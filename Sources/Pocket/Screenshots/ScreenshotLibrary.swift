@@ -89,7 +89,7 @@ final class ScreenshotLibrary: ObservableObject {
         let stored = defaults.dictionary(forKey: Self.accessKey) as? [String: String] ?? [:]
         folderAccess = stored.compactMapValues(UnnamedScreenshots.FolderAccess.init)
         let access = UnnamedScreenshots.protectedFolders.map { "\($0)=\(folderAccess[$0]?.rawValue ?? "unknown")" }.joined(separator: " ")
-        logger.info("launch: screenshots \(self.enabled ? "on" : "off", privacy: .public), folder access \(access, privacy: .public)")
+        logger.notice("launch: screenshots \(self.enabled ? "on" : "off", privacy: .public), folder access \(access, privacy: .public)")
     }
 
     static func watchedFolder(_ defaults: UserDefaults) -> URL {
@@ -132,7 +132,7 @@ final class ScreenshotLibrary: ObservableObject {
         var seen = Set<String>()
         let files = (spotlightUnnamed + diskUnnamed).filter { seen.insert($0.standardizedFileURL.path).inserted && FileManager.default.fileExists(atPath: $0.path) }
         unnamedFolders = UnnamedScreenshots.folders(files)
-        logger.info("unnamed: \(files.count, privacy: .public) in \(self.unnamedFolders.count, privacy: .public) folders")
+        logger.notice("unnamed: \(files.count, privacy: .public) in \(self.unnamedFolders.count, privacy: .public) folders")
     }
 
     /// Some protected folder hasn't been looked in yet (macOS hides them from Spotlight for Pocket until
@@ -198,7 +198,7 @@ final class ScreenshotLibrary: ObservableObject {
     }
 
     private func finishNaming(_ result: UnnamedScreenshots.Progress) {
-        logger.info("named \(result.renamed, privacy: .public) of \(result.total, privacy: .public), \(result.needsAccess.count, privacy: .public) folders need access")
+        logger.notice("named \(result.renamed, privacy: .public) of \(result.total, privacy: .public), \(result.needsAccess.count, privacy: .public) folders need access")
         needsAccess.formUnion(result.needsAccess)
         naming = nil
         namingTask = nil
