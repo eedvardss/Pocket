@@ -81,7 +81,9 @@ final class ClipboardLiveTests: XCTestCase {
             try capture.run()
             capture.waitUntilExit()
             let captured = Date()
-            XCTAssertTrue(ClipboardScreenshots.isScreenshot(board), "\(title): macOS's clipboard screenshot is recognised")
+            // Either still the plain screenshot, or Pocket has already added its file (it can be that quick).
+            XCTAssertTrue(ClipboardScreenshots.isScreenshot(board) || board.types?.contains(ClipboardScreenshots.markerType) == true,
+                          "\(title): macOS's clipboard screenshot is recognised")
             // A file is on the clipboard almost at once, under a temporary name.
             var temporary: URL?
             for _ in 0..<100 where temporary == nil {
