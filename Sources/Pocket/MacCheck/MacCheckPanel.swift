@@ -375,9 +375,8 @@ final class MacCheckPanel: SpotlightPanel {
 
     init() {
         // Results stay up while you go and quit things elsewhere.
-        super.init(MacCheckView(model: model), closesWhenInactive: false)
+        super.init(MacCheckView(model: model))
         onKey = { [weak self] key in self?.model.handle(key) ?? false }
-        onClose = { [weak self] in self?.model.cancel() }
     }
 
     override func present() {

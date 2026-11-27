@@ -562,6 +562,12 @@ struct SpotlightRoot<Content: View>: View {
 /// panel grows and shrinks inside it with SwiftUI's own animation, never by resizing the window (a resize
 /// lands a frame after the content changes, which flickered). Only the glass takes clicks.
 @MainActor
+private final class WeakPanel {
+    weak var panel: SpotlightPanel?
+    init(_ panel: SpotlightPanel) { self.panel = panel }
+}
+
+@MainActor
 class SpotlightPanel: NSWindowController, NSWindowDelegate {
     /// Closes when Pocket stops being the active app, as Spotlight does. Off for tools whose results you
     /// keep looking at while working elsewhere.
@@ -572,6 +578,12 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     var onClose: () -> Void = {}
     /// Where the glass is, for letting clicks elsewhere through.
     let glass = SpotlightGlassFrames()
+    /// Opening it closes every other exclusive Spotlight window, as Spotlight shows one thing at a time.
+    /// Off for the keyboard lock's bar, which stays up whatever else opens.
+    var isExclusive = true
+    /// Shown and not closed since (kept here rather than read from the window, so tests needn't show one).
+    private(set) var isOpen = false
+    private static var open: [WeakPanel] = []
     private var monitor: Any?
     private var mouseMonitors: [Any] = []
     private var placed = false
@@ -599,6 +611,7 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
 
     func present() {
         guard let window else { return }
+        Self.opening(self)
         if !placed {
             place(window)
             placed = !placesEachTime
@@ -608,6 +621,36 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         startKeys()
         startMouse()
+    }
+
+    /// Closes the other open exclusive windows and records this one as open. Any job running in a closed
+    /// window (a download, a speed test, naming) carries on; reopening the tool shows it.
+    static func opening(_ panel: SpotlightPanel) {
+        open.removeAll { $0.panel == nil || $0.panel?.isOpen == false }
+        if panel.isExclusive {
+            for other in open.compactMap(\.panel) where other !== panel && other.isExclusive {
+                other.close()
+            }
+        }
+        panel.isOpen = true
+        if !open.contains(where: { $0.panel === panel }) { open.append(WeakPanel(panel)) }
+    }
+
+    /// The Spotlight windows open now.
+    static var openPanels: [SpotlightPanel] { open.compactMap(\.panel).filter(\.isOpen) }
+
+    override func close() {
+        isOpen = false
+        super.close()
+    }
+
+    /// Whether losing key focus should close a window that closes when inactive: yes when Pocket is no longer
+    /// the active app or nothing of Pocket's took focus; no for Pocket's own dialogs and Quick Look.
+    static func closesOnResign(appActive: Bool, newKey: NSWindow?, own: NSWindow?) -> Bool {
+        guard appActive, let newKey else { return true }
+        if newKey === own { return false }
+        // Another Spotlight window opened: the one-window rule has already closed this one.
+        return newKey is SpotlightWindow
     }
 
     /// Placed again every time it opens, rather than staying where it was moved to.
@@ -699,6 +742,7 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        isOpen = false
         stopKeys()
         stopMouse()
         onClose()
@@ -707,9 +751,10 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         // A sheet or dialog of our own (choosing a folder) doesn't count as clicking elsewhere.
         guard closesWhenInactive, window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        // Decided a moment later, once the new key window (if any) is known.
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, !window.isKeyWindow, NSApp.modalWindow == nil,
-                  !(NSApp.keyWindow is NSOpenPanel) else { return }
+            guard let self, let window = self.window, window.isVisible, !window.isKeyWindow, NSApp.modalWindow == nil,
+                  Self.closesOnResign(appActive: NSApp.isActive, newKey: NSApp.keyWindow, own: window) else { return }
             self.close()
         }
     }

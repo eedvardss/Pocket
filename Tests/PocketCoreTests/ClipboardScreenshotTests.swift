@@ -162,9 +162,37 @@ final class ClipboardScreenshotTests: XCTestCase {
         XCTAssertFalse(result.rewritten)
         XCTAssertEqual(pasteboard.string(forType: .string), "copied meanwhile")
         try await Task.sleep(for: .milliseconds(800))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: result.file.path), "the unused copy is removed")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }, [],
-                       "the temporary file goes too")
+        // The screenshot is still kept for the Screenshots list, named; only the temporary stand-in goes.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.file.path), "kept for the list")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }, ["too-late.png"],
+                       "the temporary file goes")
+    }
+
+    func testOldCachedScreenshotsMoveToTheKeptFolder() throws {
+        let old = folder.appendingPathComponent("old cache"), kept = folder.appendingPathComponent("kept")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        for name in ["bus-timetable.png", "garden-plan.png", "screenshot-14.02.33.png", "notes.txt"] {
+            try Data(name.utf8).write(to: old.appendingPathComponent(name))
+        }
+        try Data("already here".utf8).write(to: kept.appendingPathComponent("garden-plan.png"))
+        let moved = ClipboardScreenshots.migrate(from: old, to: kept)
+        XCTAssertEqual(Set(moved.map(\.lastPathComponent)), ["bus-timetable.png", "garden-plan-2.png"])
+        XCTAssertEqual(try String(contentsOf: kept.appendingPathComponent("garden-plan.png"), encoding: .utf8), "already here", "never overwritten")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: old.path)), ["screenshot-14.02.33.png", "notes.txt"],
+                       "stand-ins and other files stay to be cleaned up")
+    }
+
+    func testKeptForTheChosenTime() throws {
+        let now = Date()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, days) in [("week-old.png", 8.0), ("fresh.png", 0.1)] {
+            let url = folder.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url)
+            try FileManager.default.setAttributes([.creationDate: now.addingTimeInterval(-days * 86400)], ofItemAtPath: url.path)
+        }
+        XCTAssertEqual(ClipboardScreenshots.cleanUp(folder, maximumAge: 30 * 86400, keep: 500, now: now), 0, "30 days keeps both")
+        XCTAssertEqual(ClipboardScreenshots.cleanUp(folder, maximumAge: 7 * 86400, keep: 500, now: now), 1, "7 days drops the older")
     }
 
     // MARK: Copies pasted before the name was ready

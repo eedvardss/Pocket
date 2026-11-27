@@ -14,6 +14,8 @@ final class ScreenshotLibrary: ObservableObject {
         static let dateInName = "screenshotsDateInName"
         static let useModel = "screenshotsUseModel"
         static let clipboard = "screenshotsClipboard"
+        /// How many days named clipboard screenshots are kept.
+        static let clipboardKeepDays = "screenshotsClipboardKeepDays"
         static let since = "screenshotsSince"
         /// A different folder to watch instead of the system one (for testing: `-screenshotsFolder /path`).
         static let folderOverride = "screenshotsFolder"
@@ -28,6 +30,11 @@ final class ScreenshotLibrary: ObservableObject {
     @Published var useModel: Bool { didSet { save(Keys.useModel, useModel) } }
     /// Name screenshots taken to the clipboard (on by default once Screenshots is on).
     @Published var nameClipboard: Bool { didSet { defaults.set(nameClipboard, forKey: Keys.clipboard); updateClipboardNamer() } }
+    /// How long named clipboard screenshots stay in the list (the newest 500 at most).
+    @Published var clipboardKeepDays: Int { didSet { defaults.set(clipboardKeepDays, forKey: Keys.clipboardKeepDays) } }
+    static let keepChoices = [7, 30, 365]
+    /// Where Pocket keeps the clipboard screenshots it named.
+    let clipboardFolder: URL
     /// The last clipboard screenshot Pocket named, for the window.
     @Published private(set) var lastClipboardName: ClipboardScreenshotNamer.Result?
     /// Called when a clipboard screenshot was named (the menu bar icon gives a short sign).
@@ -87,6 +94,12 @@ final class ScreenshotLibrary: ObservableObject {
         dateInName = defaults.bool(forKey: Keys.dateInName)
         useModel = defaults.object(forKey: Keys.useModel) as? Bool ?? true
         nameClipboard = defaults.object(forKey: Keys.clipboard) as? Bool ?? true
+        clipboardKeepDays = defaults.object(forKey: Keys.clipboardKeepDays) as? Int ?? 30
+        if let data = defaults.string(forKey: Keys.dataOverride), !data.isEmpty {
+            clipboardFolder = URL(fileURLWithPath: (data as NSString).expandingTildeInPath, isDirectory: true).appendingPathComponent("Clipboard")
+        } else {
+            clipboardFolder = ClipboardScreenshots.defaultFolder
+        }
         folder = Self.watchedFolder(defaults)
         let stored = defaults.dictionary(forKey: Self.accessKey) as? [String: String] ?? [:]
         folderAccess = stored.compactMapValues(UnnamedScreenshots.FolderAccess.init)
@@ -114,6 +127,48 @@ final class ScreenshotLibrary: ObservableObject {
         let settings = settings
         Task { await service?.update(settings) }
     }
+
+    // MARK: Clipboard screenshots in the list
+
+    func isClipboardScreenshot(_ entry: ScreenshotIndex.Entry) -> Bool {
+        entry.path.hasPrefix(clipboardFolder.path + "/")
+    }
+
+    /// Indexes a clipboard screenshot Pocket just named: its name, text, description and size.
+    func addClipboardScreenshot(_ result: ClipboardScreenshotNamer.Result) {
+        guard let index = service?.index, let id = ScreenshotFolder.identity(result.file) else { return }
+        let size = ScreenshotReading.pixelSize(at: result.file) ?? .zero
+        let entry = ScreenshotIndex.Entry(id: id, path: result.file.path, originalName: result.file.lastPathComponent,
+                                          suggestedName: result.name, nameSource: result.source.rawValue, captured: result.captured,
+                                          text: result.text, caption: result.caption, width: Int(size.width), height: Int(size.height))
+        try? index.upsert(entry)
+        changed()
+    }
+
+    /// On start: brings over the ones earlier versions kept in Caches, reads any not yet in the list, and
+    /// forgets the ones cleaned up since.
+    private func adoptClipboardScreenshots(_ service: ScreenshotService) async {
+        let folder = clipboardFolder
+        if folder == ClipboardScreenshots.defaultFolder { ClipboardScreenshots.migrate(to: folder) }
+        let index = service.index
+        let known = Set(index.allEntries().map(\.id))
+        for entry in index.allEntries() where isClipboardScreenshot(entry) && !FileManager.default.fileExists(atPath: entry.path) {
+            try? index.remove(id: entry.id)
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension.lowercased() == "png" && !UnnamedScreenshots.isUnnamed(file.lastPathComponent) {
+            guard let id = ScreenshotFolder.identity(file), !known.contains(id) else { continue }
+            await service.process(file, allowRename: false)
+        }
+        changed()
+    }
+
+    #if DEBUG
+    /// Adds a clipboard screenshot as if Pocket had just named it (tests).
+    func addClipboardScreenshotForTesting(_ result: ClipboardScreenshotNamer.Result) {
+        addClipboardScreenshot(result)
+    }
+    #endif
 
     // MARK: Unnamed screenshots elsewhere
 
@@ -260,6 +315,7 @@ final class ScreenshotLibrary: ObservableObject {
                     Task { @MainActor in self?.changed() }
                 }
                 await service.setPaused(paused)
+                await self.adoptClipboardScreenshots(service)
                 // Screenshots that go to the clipboard need no folder, so the Desktop isn't touched.
                 if !paused, watchesFolder { await service.start() }
                 await refreshCounts()
@@ -317,8 +373,11 @@ final class ScreenshotLibrary: ObservableObject {
             return
         }
         if clipboardNamer == nil {
-            let namer = ClipboardScreenshotNamer(useModel: { [weak self] in self?.useModel ?? true })
+            let namer = ClipboardScreenshotNamer(folder: clipboardFolder, useModel: { [weak self] in self?.useModel ?? true },
+                                                 retention: { [weak self] in TimeInterval((self?.clipboardKeepDays ?? 30) * 24 * 3600) })
             namer.onNamed = { [weak self] result in
+                // Every one goes in the list, named and searchable.
+                self?.addClipboardScreenshot(result)
                 guard result.rewritten else { return }
                 self?.lastClipboardName = result
                 self?.onClipboardNamed?(result)

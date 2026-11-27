@@ -226,6 +226,8 @@ public enum ScreenshotReading {
         public var source: NameSource
         /// What the screenshot shows, in words (empty without the model). Searchable.
         public var caption: String
+        /// The text read from it, when the namer read it (clipboard screenshots keep it for search).
+        public var text: String = ""
     }
 
     /// Names a screenshot by what it is about, the way a person would put it ("youtube-video-of-bunnies"),

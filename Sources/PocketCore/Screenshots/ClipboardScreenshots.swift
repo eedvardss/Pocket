@@ -74,9 +74,36 @@ public enum ClipboardScreenshots {
 
     // MARK: The named copies
 
+    /// Where named clipboard screenshots are kept: part of the Screenshots list, so not a cache.
     public static var defaultFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Pocket/Screenshots", isDirectory: true)
+    }
+
+    /// Where earlier versions kept them for a day.
+    public static var oldCacheFolder: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Pocket/Clipboard Screenshots", isDirectory: true)
+    }
+
+    /// How many are kept at most, besides the age limit.
+    public static let keepCount = 500
+
+    /// Moves named screenshots from the old cache folder into `folder` (never overwriting; Pocket's
+    /// temporary "screenshot-HH.mm.ss" stand-ins are left to be cleaned up). Returns the moved files.
+    @discardableResult
+    public static func migrate(from old: URL = oldCacheFolder, to folder: URL) -> [URL] {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: old, includingPropertiesForKeys: nil) else { return [] }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var moved: [URL] = []
+        for file in files where file.pathExtension.lowercased() == "png" && !UnnamedScreenshots.isUnnamed(file.lastPathComponent) {
+            let name = ScreenshotNaming.uniqueFileName(file.deletingPathExtension().lastPathComponent, extension: "png") {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+            }
+            let destination = folder.appendingPathComponent(name)
+            if (try? FileManager.default.moveItem(at: file, to: destination)) != nil { moved.append(destination) }
+        }
+        return moved
     }
 
     /// Saves the PNG exactly as copied under `<name>.png` (or `<name>-2.png`…), readable only by this user.
@@ -124,12 +151,30 @@ public final class ClipboardScreenshotNamer {
         public var name: String
         public var file: URL
         public var source: ScreenshotReading.NameSource
+        /// The text read from it and what it shows, for the Screenshots list's search.
+        public var text: String = ""
+        public var caption: String = ""
+        /// When it was taken.
+        public var captured = Date()
         /// From noticing the screenshot to a (temporarily named) file being on the clipboard.
         public var fileSeconds: Double
         /// From noticing the screenshot to the good name being ready.
         public var seconds: Double
         /// Whether the clipboard now offers the well-named file.
         public var rewritten: Bool
+
+        public init(name: String, file: URL, source: ScreenshotReading.NameSource, text: String = "", caption: String = "",
+                    captured: Date = Date(), fileSeconds: Double = 0, seconds: Double = 0, rewritten: Bool) {
+            self.name = name
+            self.file = file
+            self.source = source
+            self.text = text
+            self.caption = caption
+            self.captured = captured
+            self.fileSeconds = fileSeconds
+            self.seconds = seconds
+            self.rewritten = rewritten
+        }
     }
 
     /// The instant name, good enough to paste with: "screenshot-18.52.39".
@@ -157,6 +202,8 @@ public final class ClipboardScreenshotNamer {
     private let pasteboard: NSPasteboard
     private let folder: URL
     private let useModel: () -> Bool
+    /// How long named screenshots are kept (the newest 500 at most).
+    private let retention: () -> TimeInterval
     /// (PNG, app in front, use the model) → name.
     public typealias Namer = @Sendable (Data, ScreenshotReading.CaptureContext, Bool) async -> ScreenshotReading.Naming
     private let namer: Namer
@@ -176,10 +223,12 @@ public final class ClipboardScreenshotNamer {
     public init(pasteboard: NSPasteboard = .general, folder: URL = ClipboardScreenshots.defaultFolder,
                 pasteRoots: [URL] = [FileManager.default.homeDirectoryForCurrentUser], pasteWindow: TimeInterval = 120,
                 useModel: @escaping () -> Bool = { true },
+                retention: @escaping () -> TimeInterval = { 30 * 24 * 3600 },
                 captureContext: @escaping @MainActor () -> ScreenshotReading.CaptureContext = { ClipboardScreenshotNamer.captureContext() },
                 namer: @escaping Namer = { await ClipboardScreenshotNamer.name(png: $0, context: $1, useModel: $2) }) {
         self.pasteboard = pasteboard
         self.folder = folder
+        self.retention = retention
         self.pasteRoots = pasteRoots
         self.pasteWindow = pasteWindow
         self.useModel = useModel
@@ -195,6 +244,7 @@ public final class ClipboardScreenshotNamer {
             return ScreenshotReading.Naming(name: ScreenshotNaming.dateName(date: Date()), source: .date, caption: "")
         }
         let lines = (try? ScreenshotReading.recognizeText(in: image)) ?? []
+        let text = lines.map(\.text).joined(separator: "\n")
         // With enough text, the name alone (no caption) is checked against that text and takes about half as
         // long; clipboard screenshots aren't kept for search. A picture with little text needs the caption
         // to check the name against.
@@ -204,16 +254,20 @@ public final class ClipboardScreenshotNamer {
                                                  windowTitle: context.windowTitle, useModel: useModel,
                                                  describe: { await ScreenshotReading.modelReading(image: $0, lines: $1, context: $2, withCaption: withCaption) })
         // Nothing better than the app or the date: one more try, with a caption to check the name against.
-        guard useModel, !withCaption, [.app, .date].contains(quick.source) else { return quick }
-        return await ScreenshotReading.name(for: lines, image: image, captured: Date(), frontmostApp: context.app, windowTitle: context.windowTitle,
-                                            describe: { await ScreenshotReading.modelReading(image: $0, lines: $1, context: $2, withCaption: true) })
+        var naming = quick
+        if useModel, !withCaption, [.app, .date].contains(quick.source) {
+            naming = await ScreenshotReading.name(for: lines, image: image, captured: Date(), frontmostApp: context.app, windowTitle: context.windowTitle,
+                                                  describe: { await ScreenshotReading.modelReading(image: $0, lines: $1, context: $2, withCaption: true) })
+        }
+        naming.text = text
+        return naming
     }
 
     public func start() {
         guard !isRunning else { return }
         isRunning = true
         lastSeen = pasteboard.changeCount
-        ClipboardScreenshots.cleanUp(folder)
+        ClipboardScreenshots.cleanUp(folder, maximumAge: retention(), keep: ClipboardScreenshots.keepCount)
         // Reading a number ten times a second costs nothing; the clipboard itself is only read on a change.
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
@@ -280,11 +334,10 @@ public final class ClipboardScreenshotNamer {
                 try? FileManager.default.removeItem(at: temporary)
                 watcher.stop()
                 self.watchers.removeAll { $0 === watcher }
-                if secondWrite == nil, self.pasteboard.changeCount != firstWrite { try? FileManager.default.removeItem(at: named) }
-                ClipboardScreenshots.cleanUp(folder)
+                ClipboardScreenshots.cleanUp(folder, maximumAge: self.retention(), keep: ClipboardScreenshots.keepCount)
             }
             let result = Result(name: named.deletingPathExtension().lastPathComponent, file: named, source: naming.source,
-                                fileSeconds: fileSeconds, seconds: Date().timeIntervalSince(started), rewritten: secondWrite != nil)
+                                text: naming.text, caption: naming.caption, captured: started, fileSeconds: fileSeconds, seconds: Date().timeIntervalSince(started), rewritten: secondWrite != nil)
             onNamed(result)
             return result
         }

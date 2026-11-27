@@ -90,6 +90,46 @@ final class SpotlightMotionTests: XCTestCase {
         XCTAssertFalse(window.isVisible)
     }
 
+    func testOneSpotlightWindowAtATime() {
+        let a = DownloadPanel(), b = SpeedTestPanel()
+        let lock = SpotlightPanel(Text("Keyboard locked"), closesWhenInactive: false)
+        lock.isExclusive = false
+        SpotlightPanel.opening(lock)
+        SpotlightPanel.opening(a)
+        XCTAssertTrue(a.isOpen)
+        SpotlightPanel.opening(b)
+        XCTAssertFalse(a.isOpen, "opening B closes A")
+        XCTAssertTrue(b.isOpen)
+        XCTAssertTrue(lock.isOpen, "the keyboard lock's bar stays up")
+        XCTAssertEqual(Set(SpotlightPanel.openPanels.map(ObjectIdentifier.init)), [ObjectIdentifier(b), ObjectIdentifier(lock)])
+        b.close()
+        lock.close()
+        XCTAssertTrue(SpotlightPanel.openPanels.isEmpty)
+        XCTAssertFalse(a.window!.isVisible || b.window!.isVisible, "nothing was shown")
+    }
+
+    func testLosingFocusCloses() {
+        let own = SpotlightWindow(size: NSSize(width: 10, height: 10))
+        let other = SpotlightWindow(size: NSSize(width: 10, height: 10))
+        let dialog = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        XCTAssertTrue(SpotlightPanel.closesOnResign(appActive: false, newKey: nil, own: own), "another app was clicked")
+        XCTAssertTrue(SpotlightPanel.closesOnResign(appActive: true, newKey: nil, own: own), "nothing of Pocket's took focus")
+        XCTAssertTrue(SpotlightPanel.closesOnResign(appActive: true, newKey: other, own: own), "another Spotlight window")
+        XCTAssertFalse(SpotlightPanel.closesOnResign(appActive: true, newKey: dialog, own: own), "Pocket's own dialog or Quick Look")
+        XCTAssertFalse(SpotlightPanel.closesOnResign(appActive: true, newKey: own, own: own))
+    }
+
+    func testSpeedTestIsOnlyTheBar() {
+        let model = SpeedTestModel(toolAvailable: true, history: [])
+        for state in 0..<3 {
+            if state == 1 { model.preview(progress: SpeedTest.Progress(downloadMbps: 96, uploadMbps: 31, responsivenessRPM: 500)) }
+            if state == 2 { model.preview(result: SpotlightToolTests.speed) }
+            let frames = glass(SpeedTestView(model: model))
+            XCTAssertEqual(frames.count, 1, "no panel, in any state")
+            XCTAssertEqual(frames.first?.width, Spot.width)
+        }
+    }
+
     func testMenuHangsJustBelowTheMenuBar() {
         let natural = NSSize(width: 230 + Spot.shadowInsets.leading + Spot.shadowInsets.trailing,
                              height: 300 + Spot.shadowInsets.top + Spot.shadowInsets.bottom)

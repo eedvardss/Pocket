@@ -87,6 +87,25 @@ final class ScreenshotsWindowTests: XCTestCase {
         try await waitUntil { library.entries.count == 3 }
         try await render(ScreenshotsView(library: library, quickLook: { _ in }, showingSettings: true), "6 settings")
 
+        // A clipboard screenshot Pocket named: in the list with the rest, searchable by its text; ↩ copies it.
+        try FileManager.default.createDirectory(at: library.clipboardFolder, withIntermediateDirectories: true)
+        let clip = library.clipboardFolder.appendingPathComponent("bus-timetable-to-riga.png")
+        try SyntheticScreenshotImage.png(title: "Timetable", lines: ["Bus 22 to Riga", "Departs 14:05 from stop 3"]).write(to: clip)
+        library.addClipboardScreenshotForTesting(ClipboardScreenshotNamer.Result(
+            name: "bus-timetable-to-riga", file: clip, source: .model, text: "Bus 22 to Riga\nDeparts 14:05 from stop 3",
+            caption: "A bus timetable.", rewritten: true))
+        try await waitUntil { library.totalCount == 4 }
+        XCTAssertEqual(library.totalCount, 4)
+        let clipEntry = try XCTUnwrap(library.entries.first { $0.path == clip.path })
+        XCTAssertTrue(library.isClipboardScreenshot(clipEntry))
+        XCTAssertFalse(library.entries.filter { $0.path != clip.path }.contains(where: library.isClipboardScreenshot))
+        library.query = "riga departs"
+        try await waitUntil { library.entries.count == 1 }
+        XCTAssertEqual(library.entries.first?.path, clip.path)
+        library.query = ""
+        try await waitUntil { library.entries.count == 4 }
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "12 with a clipboard screenshot")
+
         // Unnamed screenshots elsewhere (synthetic folders; nothing is looked for or renamed here).
         let base = URL(fileURLWithPath: "/Users/someone")
         func files(_ folder: String, _ count: Int) -> [URL] {
@@ -118,7 +137,7 @@ final class ScreenshotsWindowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         try write("Screenshot 2026-11-27 at 16.20.01.png", "Docker", ["Error response from daemon", "port is already allocated"])
         try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(library.totalCount, 3, "nothing is read while paused")
+        XCTAssertEqual(library.totalCount, 4, "nothing is read while paused (3 files and the clipboard screenshot)")
         XCTAssertTrue(defaults.bool(forKey: ScreenshotLibrary.Keys.paused))
     }
 

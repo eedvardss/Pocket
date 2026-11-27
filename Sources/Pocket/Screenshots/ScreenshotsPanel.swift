@@ -15,8 +15,7 @@ final class ScreenshotsPanel: SpotlightPanel, QLPreviewPanelDataSource, QLPrevie
         self.library = library
         let keys = keys
         var quickLook: (URL) -> Void = { _ in }
-        // Stays open while you paste or drag a screenshot somewhere else.
-        super.init(ScreenshotsView(library: library, quickLook: { quickLook($0) }, keys: keys), closesWhenInactive: false)
+        super.init(ScreenshotsView(library: library, quickLook: { quickLook($0) }, keys: keys))
         quickLook = { [weak self] url in self?.toggleQuickLook(url) }
         onKey = { keys.handler($0) }
     }
@@ -154,7 +153,6 @@ struct ScreenshotsView: View {
                             .font(.system(size: 15))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                            .contentTransition(.numericText())
                         SpotlightRing(fraction: naming.total > 0 ? Double(naming.done) / Double(naming.total) : nil,
                                       cancel: library.stopNaming)
                     } else if let (done, total) = library.indexing {
@@ -275,16 +273,23 @@ struct ScreenshotsView: View {
                                   }
                               }),
                           title: entry.title, detail: entry.captured.formatted(.dateTime.day().month(.abbreviated).hour().minute()),
-                          file: entry.url, menu: { AnyView(menu(entry)) }, action: { NSWorkspace.shared.open(entry.url) })
+                          // A clipboard screenshot is for pasting: ↩ copies it again. A file opens.
+                          verb: library.isClipboardScreenshot(entry) ? "Copy" : nil,
+                          file: entry.url, menu: { AnyView(menu(entry)) },
+                          action: library.isClipboardScreenshot(entry) ? { library.copyImage(entry) } : { NSWorkspace.shared.open(entry.url) })
         }
         if library.entries.isEmpty {
             let searching = !library.query.isEmpty
             items.append(SpotlightItem(
                 id: "empty", symbol: searching ? "text.magnifyingglass" : library.paused ? "pause.circle" : "camera.viewfinder",
-                title: searching ? "Nothing matches “\(library.query)”" : library.paused ? "Paused" : "New screenshots appear here",
-                detail: searching || library.paused ? nil : library.savesToFile ? "⇧⌘4" : "⌃⇧⌘4, then paste"))
+                title: searching ? "Nothing matches “\(library.query)”" : library.paused ? "Paused"
+                    : "Take a screenshot with \(library.savesToFile ? "⇧⌘4" : "⌃⇧⌘4") — it shows up here, named"))
         }
         return items
+    }
+
+    private func keepText(_ days: Int) -> String {
+        days >= 365 ? "a year" : days == 1 ? "a day" : "\(days) days"
     }
 
     /// Settings, each a row that ↩ switches.
@@ -297,6 +302,12 @@ struct ScreenshotsView: View {
                           action: { library.nameClipboard.toggle() }),
             SpotlightItem(id: "rename", symbol: "character.cursor.ibeam", title: "Rename New Screenshots", detail: onOff(library.autoRename),
                           action: { library.autoRename.toggle() }),
+            SpotlightItem(id: "keep", symbol: "clock", title: "Keep Clipboard Screenshots", detail: keepText(library.clipboardKeepDays),
+                          action: {
+                              let choices = ScreenshotLibrary.keepChoices
+                              let next = (choices.firstIndex(of: library.clipboardKeepDays) ?? 0) + 1
+                              library.clipboardKeepDays = choices[next % choices.count]
+                          }),
         ]
         if library.renameCount > 0 {
             items.append(SpotlightItem(id: "restore", symbol: "arrow.uturn.backward", title: "Restore Original Names",

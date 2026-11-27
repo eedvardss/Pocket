@@ -100,6 +100,8 @@ final class KeyboardLock: NSObject {
             panel.window?.level = .floating
             panel.window?.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.onClose = { [weak self] in self?.unlock() }
+            // Stays up whatever else opens: it's the way to unlock.
+            panel.isExclusive = false
             self.panel = panel
         }
         panel?.present()
@@ -151,7 +153,6 @@ struct KeyboardLockView: View {
                     .font(.system(size: 17))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .contentTransition(.numericText(countsDown: true))
             }
         } trailing: {
             Button(action: unlock) {

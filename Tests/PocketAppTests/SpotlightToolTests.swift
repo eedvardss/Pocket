@@ -134,10 +134,23 @@ final class SpotlightToolTests: XCTestCase {
                                         rating: "Medium", idleLatencyMs: 31.4, interfaceType: "wifi", interfaceName: "en0",
                                         server: "edge.aaplimg.com", bytesTransferred: 312_700_000)
 
+    func testSpeedTestOpensFreshAndKeepsARunningTest() {
+        let model = SpeedTestModel(toolAvailable: true, history: [Self.speed])
+        XCTAssertNil(model.result, "never shows the previous result")
+        model.preview(result: Self.speed)
+        model.prepareForOpen()
+        XCTAssertNil(model.result, "every opening starts fresh")
+        model.preview(progress: SpeedTest.Progress(downloadMbps: 50, uploadMbps: 10, responsivenessRPM: 300))
+        model.prepareForOpen()
+        XCTAssertTrue(model.running, "a running test carries on")
+        XCTAssertEqual(model.download, 50)
+    }
+
     // MARK: Sizes
 
     func testEveryToolIsSpotlightWidth() {
         let speed = SpeedTestModel(toolAvailable: true, history: [Self.speed])
+        speed.preview(result: Self.speed)
         let fast = SpeedTestModel(toolAvailable: true, history: [])
         fast.preview(progress: SpeedTest.Progress(downloadMbps: 9_876.5, uploadMbps: 8_765.4, responsivenessRPM: 540))
         let convert = ConvertModel()
@@ -195,6 +208,7 @@ final class SpotlightToolTests: XCTestCase {
         let running = SpeedTestModel(toolAvailable: true, history: [])
         running.preview(progress: SpeedTest.Progress(downloadMbps: 96.4, uploadMbps: 31.2, responsivenessRPM: 540))
         let result = SpeedTestModel(toolAvailable: true, history: [Self.speed])
+        result.preview(result: Self.speed)
         try SpotlightRendering.renderTool("Speed Test", states: [
             ("1 ready", false, AnyView(SpeedTestView(model: ready))),
             ("2 testing", false, AnyView(SpeedTestView(model: running))),

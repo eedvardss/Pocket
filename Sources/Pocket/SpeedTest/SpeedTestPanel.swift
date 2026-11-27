@@ -21,7 +21,14 @@ final class SpeedTestModel: ObservableObject {
         self.toolAvailable = toolAvailable
         self.history = history ?? (UserDefaults.standard.data(forKey: Self.historyKey))
             .flatMap { try? JSONDecoder().decode([SpeedTest.Result].self, from: $0) } ?? []
-        result = self.history.first
+    }
+
+    /// Each opening starts fresh, unless a test is still running.
+    func prepareForOpen() {
+        guard !running else { return }
+        result = nil
+        errorMessage = nil
+        progress = SpeedTest.Progress()
     }
 
     func start() {
@@ -47,7 +54,7 @@ final class SpeedTestModel: ObservableObject {
                     UserDefaults.standard.set(data, forKey: Self.historyKey)
                 }
             } catch is CancellationError {
-                result = history.first
+                result = nil
             } catch {
                 errorMessage = describe(error)
             }
@@ -63,6 +70,12 @@ final class SpeedTestModel: ObservableObject {
     func preview(progress: SpeedTest.Progress) {
         running = true
         self.progress = progress
+    }
+
+    /// Shows a finished test (snapshot tests).
+    func preview(result: SpeedTest.Result) {
+        running = false
+        self.result = result
     }
     #endif
 
@@ -91,48 +104,53 @@ enum SpeedFormat {
 
 // MARK: - View
 
-/// Speed Test as Spotlight: the speeds in the bar, live while testing; the rest of the result and the one
-/// action below.
+/// Speed Test as one capsule: the round button on the left starts a test (it becomes the progress ring
+/// while testing, hover × stops it, then ↻ tests again), and the speeds and ping fill the bar. No panel.
 struct SpeedTestView: View {
     @ObservedObject var model: SpeedTestModel
 
     var body: some View {
-        VStack(spacing: Spot.gap) {
-            SpotlightBar(symbol: "gauge.with.dots.needle.67percent", panelBelow: !model.running) {
+        SpotlightBar(symbol: nil, panelBelow: false) {
+            HStack(spacing: 16) {
+                control
                 ZStack(alignment: .leading) {
-                    if model.download == nil, !model.running {
+                    if let error = model.errorMessage {
+                        SpotlightBarText(text: error, size: 17).foregroundStyle(.secondary)
+                            .spotlightTransition(.swap)
+                    } else if model.download == nil, !model.running {
                         SpotlightBarText(text: "Test your connection").foregroundStyle(.secondary)
                             .spotlightTransition(.swap)
                     } else {
                         speeds.spotlightTransition(.swap)
                     }
                 }
-            } trailing: {
-                if model.running { SpotlightRing(fraction: nil, cancel: model.stop).spotlightTransition(.swap) }
-            }
-            if !model.running {
-                SpotlightList {
-                    if let error = model.errorMessage {
-                        SpotlightRow(symbol: "exclamationmark.triangle", title: error)
-                    } else if let result = model.result {
-                        SpotlightRow(symbol: "timer", title: result.idleLatencyMs.map { "Ping \(Int($0.rounded())) ms" } ?? "Ping –",
-                                     detail: result.rating.map { "Responsiveness \($0.capitalized)" })
-                    }
-                    let first = model.result == nil && model.errorMessage == nil
-                    SpotlightRow(symbol: first ? "play" : "arrow.clockwise", title: first ? "Start Test" : "Test Again",
-                                 hint: "↩", selected: true, action: model.start)
-                }
-                .spotlightTransition(.panel)
             }
         }
-        // Starting folds the panel back into the bar; the result unfolds from it.
         .spotlightMotion(model.running)
+        .spotlightMotion(model.result == nil)
         .spotlightMotion(model.errorMessage)
     }
 
-    /// Download big, upload beside it; dashes until there is a number.
+    @ViewBuilder private var control: some View {
+        ZStack {
+            if model.running {
+                SpotlightRing(fraction: nil, cancel: model.stop)
+                    .frame(width: 30, height: 30)
+                    .spotlightTransition(.swap)
+            } else {
+                SpotlightBarButton(symbol: model.result == nil && model.errorMessage == nil ? "play.circle.fill" : "arrow.clockwise.circle.fill",
+                                   help: model.result == nil ? "Start (↩)" : "Test again (↩)", action: model.start)
+                    .spotlightTransition(.swap)
+            }
+        }
+        .frame(width: 32)
+    }
+
+    /// Download big, upload and ping beside it, each with a small unit; dashes until there is a number.
+    /// Digits keep their width and baseline as they change.
     private var speeds: some View {
         let down = SpeedFormat.speed(model.download), up = SpeedFormat.speed(model.upload)
+        let ping = model.running ? nil : model.result?.idleLatencyMs
         return HStack(alignment: .firstTextBaseline, spacing: 18) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "arrow.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
@@ -140,18 +158,22 @@ struct SpeedTestView: View {
                     .foregroundStyle(model.download == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 Text(down.unit).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
-                Text(up.value).font(.system(size: 21, weight: .medium, design: .rounded))
-                    .foregroundStyle(model.upload == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                Text(up.unit).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            secondary(symbol: "arrow.up", value: up.value, unit: up.unit, known: model.upload != nil)
+            if let ping {
+                secondary(symbol: "timer", value: String(Int(ping.rounded())), unit: "ms", known: true)
             }
         }
         .monospacedDigit()
-        .contentTransition(.numericText())
-        .animation(.smooth(duration: 0.5), value: model.download)
-        .animation(.smooth(duration: 0.5), value: model.upload)
         .lineLimit(1)
+    }
+
+    private func secondary(symbol: String, value: String, unit: String, known: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 21, weight: .medium, design: .rounded))
+                .foregroundStyle(known ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            Text(unit).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -159,14 +181,18 @@ final class SpeedTestPanel: SpotlightPanel {
     let model = SpeedTestModel()
 
     init() {
-        // Keeps showing results when you switch to another app.
-        super.init(SpeedTestView(model: model), closesWhenInactive: false)
+        super.init(SpeedTestView(model: model))
         onKey = { [weak self] key in
             guard let self else { return false }
             if key == .enter, !self.model.running { self.model.start(); return true }
             if key == .command("."), self.model.running { self.model.stop(); return true }
             return false
         }
-        onClose = { [weak self] in self?.model.stop() }
+        // Closing doesn't stop a running test; reopening shows it.
+    }
+
+    override func present() {
+        model.prepareForOpen()
+        super.present()
     }
 }

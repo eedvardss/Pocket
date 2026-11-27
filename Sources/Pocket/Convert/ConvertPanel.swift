@@ -207,7 +207,7 @@ final class ConvertPanel: SpotlightPanel {
     let model = ConvertModel()
 
     init() {
-        super.init(ConvertView(model: model), closesWhenInactive: false)
+        super.init(ConvertView(model: model))
         onKey = { [weak self] key in self?.model.handle(key) ?? false }
     }
 }
