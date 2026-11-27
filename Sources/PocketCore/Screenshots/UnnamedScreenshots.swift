@@ -1,5 +1,9 @@
 import Foundation
 import IOKit.ps
+import os
+
+/// What Pocket did while looking (read with `log show --predicate 'subsystem == "lv.edvards.Pocket"'`).
+let unnamedLog = Logger(subsystem: "lv.edvards.Pocket", category: "unnamed")
 
 /// Screenshots anywhere in the home folder that still have the name they were saved with
 /// ("Screenshot 2026-11-20 at 09.14.02.png", "Screenshot_20231105-1234.jpg", "Screenshot (3).png"),
@@ -88,20 +92,59 @@ public enum UnnamedScreenshots {
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
     }
 
-    /// Scans a folder tree on disk (tests, and when Spotlight has nothing). The app uses Spotlight instead.
-    public static func scan(_ root: URL, home: URL) -> [URL] {
+    /// Scans a folder tree on disk, reading only names and folder entries: when Spotlight can't see a folder
+    /// (macOS hides protected folders from apps without access) and for tests. Stops after `limit` entries.
+    public static func scan(_ root: URL, home: URL, skipping: Set<String> = [], limit: Int = 300_000) -> [URL] {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var found: [URL] = []
+        var seen = 0
         for case let url as URL in walker {
+            seen += 1
+            if seen > limit { break }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                if isExcluded(url.appendingPathComponent("x"), home: home) { walker.skipDescendants() }
+                if skipping.contains(canonical(url)) || isExcluded(url.appendingPathComponent("x"), home: home) { walker.skipDescendants() }
                 continue
             }
             if isUnnamed(url.lastPathComponent, isScreenCapture: ScreenshotFolder.hasScreenCaptureMarker(url)), !isExcluded(url, home: home) {
                 found.append(url)
             }
         }
+        return found
+    }
+
+    // MARK: Protected folders
+
+    /// Folders macOS asks the user about before an app may look inside.
+    public static let protectedFolders = ["Desktop", "Documents", "Downloads"]
+
+    public enum FolderAccess: String, Codable, Sendable {
+        case unknown, granted, denied
+    }
+
+    /// Looks inside each protected folder, so macOS asks (once) whether Pocket may. Only called when the
+    /// user chooses to look there.
+    public static func requestAccess(home: URL) -> [String: FolderAccess] {
+        var states: [String: FolderAccess] = [:]
+        for name in protectedFolders {
+            let folder = home.appendingPathComponent(name)
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                states[name] = .granted
+            } catch {
+                states[name] = .denied
+            }
+            unnamedLog.info("access \(name, privacy: .public): \(states[name]!.rawValue, privacy: .public)")
+        }
+        return states
+    }
+
+    /// Everything unnamed on disk where Pocket may look: the protected folders it was allowed into, and the
+    /// rest of the home folder (never the protected folders it wasn't allowed into, so macOS doesn't ask).
+    public static func scanAllowed(home: URL, access: [String: FolderAccess]) -> [URL] {
+        let blocked = Set(protectedFolders.filter { access[$0] != .granted }.map { canonical(home.appendingPathComponent($0)) })
+        let found = scan(home, home: home, skipping: blocked)
+        unnamedLog.info("disk walk found \(found.count, privacy: .public), skipping \(blocked.count, privacy: .public) protected folders")
         return found
     }
 
@@ -224,8 +267,15 @@ public final class UnnamedScreenshotFinder {
 
     public var isRunning: Bool { query != nil }
 
+    /// Starts again (after macOS let Pocket into more folders).
+    public func restart() {
+        stop()
+        start()
+    }
+
     public func start() {
         guard query == nil else { return }
+        unnamedLog.info("query start, scope home")
         let query = NSMetadataQuery()
         query.searchScopes = [home]
         let names = ["Screenshot*", "Screen Shot*", "Ekrānuzņēmums*", "screenshot-*"]
@@ -261,6 +311,11 @@ public final class UnnamedScreenshotFinder {
                !UnnamedScreenshots.isExcluded(url, home: home) {
                 found.append(url)
             }
+        }
+        unnamedLog.info("query results \(query.resultCount, privacy: .public), unnamed \(found.count, privacy: .public)")
+        for folder in UnnamedScreenshots.folders(found) {
+            let label = folder.url.pathComponents.suffix(2).joined(separator: "/")
+            unnamedLog.info("folder …/\(label, privacy: .public): \(folder.count, privacy: .public)")
         }
         files = found
         changed(found)

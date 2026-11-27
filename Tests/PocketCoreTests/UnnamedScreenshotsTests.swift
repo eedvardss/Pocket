@@ -85,6 +85,30 @@ final class UnnamedScreenshotsTests: XCTestCase {
         XCTAssertEqual(folders.map(\.checkedByDefault), [false, true, true, false], "big folders and phone backups start unchecked")
     }
 
+    func testWalkStaysOutOfProtectedFoldersItWasNotAllowedInto() throws {
+        try file("Desktop/Screenshot (1).png")
+        try file("Documents/Phone/DCIM/Screenshots/Screenshot_20220101-0001.jpg")
+        try file("Pictures/Screenshot (2).png")
+        // Downloads doesn't exist here: looking in it fails, as when macOS says no.
+        let access = UnnamedScreenshots.requestAccess(home: home)
+        XCTAssertEqual(access["Desktop"], .granted)
+        XCTAssertEqual(access["Documents"], .granted)
+        XCTAssertEqual(access["Downloads"], .denied)
+
+        let all = UnnamedScreenshots.scanAllowed(home: home, access: access)
+        XCTAssertEqual(Set(all.map(\.lastPathComponent)), ["Screenshot (1).png", "Screenshot_20220101-0001.jpg", "Screenshot (2).png"])
+        let notDocuments = UnnamedScreenshots.scanAllowed(home: home, access: ["Desktop": .granted, "Documents": .denied])
+        XCTAssertEqual(Set(notDocuments.map(\.lastPathComponent)), ["Screenshot (1).png", "Screenshot (2).png"],
+                       "never looks inside a protected folder it wasn't allowed into")
+        let nothingAllowed = UnnamedScreenshots.scanAllowed(home: home, access: [:])
+        XCTAssertEqual(nothingAllowed.map(\.lastPathComponent), ["Screenshot (2).png"], "unknown counts as not allowed")
+    }
+
+    func testWalkIsCapped() throws {
+        for index in 0..<30 { try file("Pictures/Screenshot (\(index)).png") }
+        XCTAssertLessThan(UnnamedScreenshots.scan(home, home: home, limit: 10).count, 30)
+    }
+
     private static func naming(_ name: String, _ source: ScreenshotReading.NameSource = .model) -> ScreenshotReading.Naming {
         ScreenshotReading.Naming(name: name, source: source, caption: "")
     }

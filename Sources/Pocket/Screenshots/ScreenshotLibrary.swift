@@ -1,4 +1,5 @@
 import Cocoa
+import os
 import PocketCore
 import QuickLookThumbnailing
 import SwiftUI
@@ -49,8 +50,16 @@ final class ScreenshotLibrary: ObservableObject {
     @Published private(set) var naming: UnnamedScreenshots.Progress?
     /// Folders macOS didn't let Pocket into.
     @Published private(set) var needsAccess: Set<String> = []
+    /// Whether macOS lets Pocket into Desktop, Documents and Downloads, as found when the user chose to look.
+    @Published private(set) var folderAccess: [String: UnnamedScreenshots.FolderAccess]
+    /// Looking through the folders on disk (after choosing Find Unnamed Screenshots).
+    @Published private(set) var lookingForUnnamed = false
+    private var spotlightUnnamed: [URL] = []
+    private var diskUnnamed: [URL] = []
     private var unnamedFinder: UnnamedScreenshotFinder?
     private var namingTask: Task<Void, Never>?
+    private static let accessKey = "unnamedFolderAccess"
+    private let logger = Logger(subsystem: "lv.edvards.Pocket", category: "unnamed")
 
     private(set) var service: ScreenshotService?
     private var folderTimer: Timer?
@@ -77,6 +86,10 @@ final class ScreenshotLibrary: ObservableObject {
         useModel = defaults.object(forKey: Keys.useModel) as? Bool ?? true
         nameClipboard = defaults.object(forKey: Keys.clipboard) as? Bool ?? true
         folder = Self.watchedFolder(defaults)
+        let stored = defaults.dictionary(forKey: Self.accessKey) as? [String: String] ?? [:]
+        folderAccess = stored.compactMapValues(UnnamedScreenshots.FolderAccess.init)
+        let access = UnnamedScreenshots.protectedFolders.map { "\($0)=\(folderAccess[$0]?.rawValue ?? "unknown")" }.joined(separator: " ")
+        logger.info("launch: screenshots \(self.enabled ? "on" : "off", privacy: .public), folder access \(access, privacy: .public)")
     }
 
     static func watchedFolder(_ defaults: UserDefaults) -> URL {
@@ -106,9 +119,52 @@ final class ScreenshotLibrary: ObservableObject {
     func findUnnamed() {
         guard unnamedFinder == nil else { return }
         let finder = UnnamedScreenshotFinder()
-        finder.changed = { [weak self] files in self?.unnamedFolders = UnnamedScreenshots.folders(files) }
+        finder.changed = { [weak self] files in
+            self?.spotlightUnnamed = files
+            self?.updateUnnamed()
+        }
         unnamedFinder = finder
         finder.start()
+    }
+
+    private func updateUnnamed() {
+        // Spotlight's live list, plus what a walk of the disk found where Spotlight couldn't look.
+        var seen = Set<String>()
+        let files = (spotlightUnnamed + diskUnnamed).filter { seen.insert($0.standardizedFileURL.path).inserted && FileManager.default.fileExists(atPath: $0.path) }
+        unnamedFolders = UnnamedScreenshots.folders(files)
+        logger.info("unnamed: \(files.count, privacy: .public) in \(self.unnamedFolders.count, privacy: .public) folders")
+    }
+
+    /// Some protected folder hasn't been looked in yet (macOS hides them from Spotlight for Pocket until
+    /// the user allows it).
+    var canLookFurther: Bool {
+        UnnamedScreenshots.protectedFolders.contains { (folderAccess[$0] ?? .unknown) == .unknown }
+    }
+
+    var deniedFolders: [String] {
+        UnnamedScreenshots.protectedFolders.filter { folderAccess[$0] == .denied }
+    }
+
+    /// Looks in Desktop, Documents and Downloads (macOS asks once whether Pocket may), then walks the
+    /// folders it may see, reading names only, and asks Spotlight again.
+    func lookForUnnamed() {
+        guard !lookingForUnnamed else { return }
+        lookingForUnnamed = true
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        Task.detached(priority: .utility) { [weak self] in
+            let access = UnnamedScreenshots.requestAccess(home: home)
+            let found = UnnamedScreenshots.scanAllowed(home: home, access: access)
+            await self?.finishLooking(access: access, found: found)
+        }
+    }
+
+    private func finishLooking(access: [String: UnnamedScreenshots.FolderAccess], found: [URL]) {
+        folderAccess = access
+        defaults.set(access.mapValues(\.rawValue), forKey: Self.accessKey)
+        diskUnnamed = found
+        lookingForUnnamed = false
+        updateUnnamed()
+        unnamedFinder?.restart()
     }
 
     func isChosen(_ folder: UnnamedScreenshots.Folder) -> Bool {
@@ -129,21 +185,24 @@ final class ScreenshotLibrary: ObservableObject {
         guard namingTask == nil, !files.isEmpty else { return }
         let log = log, useModel = useModel, dateInName = dateInName
         naming = UnnamedScreenshots.Progress(total: files.count)
-        namingTask = Task.detached(priority: .background) { [weak self] in
+        let box = WeakLibrary(self)
+        namingTask = Task.detached(priority: .background) {
             let result = await UnnamedScreenshots.name(files, log: log, namer: { url, lines, captured in
                 let image = useModel ? (try? ScreenshotReading.cgImage(at: url)) ?? nil : nil
                 return await ScreenshotReading.name(for: lines, image: image, captured: captured, useModel: useModel)
             }, dateSuffix: { dateInName ? ScreenshotNaming.dateSuffix($0) : nil }, progress: { progress in
-                Task { @MainActor in self?.naming = progress }
+                Task { @MainActor in box.library?.naming = progress }
             })
-            await MainActor.run {
-                guard let self else { return }
-                self.needsAccess.formUnion(result.needsAccess)
-                self.naming = nil
-                self.namingTask = nil
-                self.renameCount = self.log.records().count
-            }
+            await MainActor.run { box.library?.finishNaming(result) }
         }
+    }
+
+    private func finishNaming(_ result: UnnamedScreenshots.Progress) {
+        logger.info("named \(result.renamed, privacy: .public) of \(result.total, privacy: .public), \(result.needsAccess.count, privacy: .public) folders need access")
+        needsAccess.formUnion(result.needsAccess)
+        naming = nil
+        namingTask = nil
+        renameCount = log.records().count
     }
 
     func stopNaming() {
@@ -152,7 +211,10 @@ final class ScreenshotLibrary: ObservableObject {
 
     #if DEBUG
     /// Shows unnamed screenshots and naming progress without looking or naming (tests and design renders).
-    func previewUnnamed(_ folders: [UnnamedScreenshots.Folder], naming: UnnamedScreenshots.Progress? = nil, needsAccess: Set<String> = []) {
+    func previewUnnamed(_ folders: [UnnamedScreenshots.Folder], naming: UnnamedScreenshots.Progress? = nil, needsAccess: Set<String> = [],
+                        access: [String: UnnamedScreenshots.FolderAccess]? = nil, looking: Bool = false) {
+        if let access { folderAccess = access }
+        lookingForUnnamed = looking
         unnamedFolders = folders
         self.naming = naming
         self.needsAccess = needsAccess
@@ -437,4 +499,10 @@ final class ThumbnailCache {
         cache.setObject(image, forKey: key)
         return image
     }
+}
+
+/// Lets a background task reach the library without keeping it alive.
+private final class WeakLibrary: @unchecked Sendable {
+    weak var library: ScreenshotLibrary?
+    init(_ library: ScreenshotLibrary) { self.library = library }
 }

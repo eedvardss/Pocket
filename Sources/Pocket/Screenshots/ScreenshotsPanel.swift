@@ -181,7 +181,7 @@ struct ScreenshotsView: View {
 
     private var setupItems: [SpotlightItem] {
         [SpotlightItem(id: "enable", symbol: "power", title: "Turn On Screenshots", detail: "everything stays on this Mac",
-                       action: library.enable)] + (unnamedItem.map { [$0] } ?? [])
+                       action: library.enable)] + unnamedRows
     }
 
     private func entry(at index: Int) -> ScreenshotIndex.Entry? {
@@ -193,6 +193,32 @@ struct ScreenshotsView: View {
     // MARK: Unnamed screenshots elsewhere
 
     /// One row offering to name the screenshots elsewhere that still have the name they were saved with.
+    private var unnamedRows: [SpotlightItem] {
+        [unnamedItem, findItem].compactMap { $0 }
+    }
+
+    /// Looking further: macOS hides Desktop, Documents and Downloads from Pocket's Spotlight search until
+    /// the user allows Pocket in; choosing this lets macOS ask.
+    private var findItem: SpotlightItem? {
+        guard library.query.isEmpty, library.naming == nil else { return nil }
+        if library.lookingForUnnamed {
+            return SpotlightItem(id: "find-unnamed", symbol: "magnifyingglass", title: "Finding Unnamed Screenshots", detail: "looking…")
+        }
+        if library.canLookFurther {
+            return SpotlightItem(id: "find-unnamed", symbol: "magnifyingglass", title: "Find Unnamed Screenshots",
+                                 detail: "looks in Documents and Downloads", action: library.lookForUnnamed)
+        }
+        let denied = library.deniedFolders
+        guard library.unnamedCount == 0, !denied.isEmpty else { return nil }
+        // Once refused, macOS doesn't ask again: the switch is in System Settings.
+        return SpotlightItem(id: "find-unnamed", symbol: "magnifyingglass", title: "Find Unnamed Screenshots",
+                             detail: "\(denied.joined(separator: ", ")) not allowed", action: {
+                                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                                     NSWorkspace.shared.open(url)
+                                 }
+                             })
+    }
+
     private var unnamedItem: SpotlightItem? {
         guard library.query.isEmpty, library.naming == nil, library.unnamedCount > 0 else { return nil }
         let chosen = library.chosenFiles.count
@@ -235,7 +261,7 @@ struct ScreenshotsView: View {
     }
 
     private var resultItems: [SpotlightItem] {
-        var items = (unnamedItem.map { [$0] } ?? []) + (earlierItem.map { [$0] } ?? [])
+        var items = unnamedRows + (earlierItem.map { [$0] } ?? [])
         items += library.entries.map { entry in
             SpotlightItem(id: entry.id, symbol: "photo",
                           icon: AnyView(Thumbnail(url: entry.url, size: CGSize(width: 96, height: 64))

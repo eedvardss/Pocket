@@ -48,6 +48,9 @@ final class ScreenshotsWindowTests: XCTestCase {
         try await render(ScreenshotsView(library: library, quickLook: { _ in }), "1 turn on")
 
         library.enable()
+        // As after allowing Pocket into Desktop, Documents and Downloads (the Find row is rendered at the end).
+        let allowed: [String: UnnamedScreenshots.FolderAccess] = ["Desktop": .granted, "Documents": .granted, "Downloads": .granted]
+        library.previewUnnamed([], access: allowed)
         try await waitUntil { library.unindexedCount == 3 }
         XCTAssertEqual(library.unindexedCount, 3, "screenshots from before are offered, not read silently")
         try await render(ScreenshotsView(library: library, quickLook: { _ in }), "2 earlier screenshots")
@@ -100,7 +103,14 @@ final class ScreenshotsWindowTests: XCTestCase {
                          "8 choose folders", light: true)
         library.previewUnnamed(folders, naming: UnnamedScreenshots.Progress(done: 3, total: 17, renamed: 3))
         try await render(ScreenshotsView(library: library, quickLook: { _ in }), "9 naming")
-        library.previewUnnamed([])
+        // Before Pocket may look in Documents and Downloads (Spotlight hides them until then), and refused.
+        library.previewUnnamed([], access: [:])
+        XCTAssertTrue(library.canLookFurther)
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "10 find unnamed")
+        library.previewUnnamed([], access: ["Desktop": .granted, "Documents": .denied, "Downloads": .denied])
+        XCTAssertEqual(library.deniedFolders, ["Documents", "Downloads"])
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "11 not allowed")
+        library.previewUnnamed([], access: allowed)
         try writeOverview()
 
         // Pausing stops new screenshots from being read.
