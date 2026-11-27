@@ -21,6 +21,7 @@ final class ScreenshotsWindowTests: XCTestCase {
         defaults.set(root.appendingPathComponent("shots").path, forKey: ScreenshotLibrary.Keys.folderOverride)
         defaults.set(root.appendingPathComponent("data").path, forKey: ScreenshotLibrary.Keys.dataOverride)
         defaults.set(false, forKey: ScreenshotLibrary.Keys.useModel)
+        defaults.set(false, forKey: ScreenshotLibrary.Keys.clipboard)
     }
 
     override func tearDown() async throws {

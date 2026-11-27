@@ -12,6 +12,7 @@ final class ScreenshotLibrary: ObservableObject {
         static let autoRename = "screenshotsAutoRename"
         static let dateInName = "screenshotsDateInName"
         static let useModel = "screenshotsUseModel"
+        static let clipboard = "screenshotsClipboard"
         static let since = "screenshotsSince"
         /// A different folder to watch instead of the system one (for testing: `-screenshotsFolder /path`).
         static let folderOverride = "screenshotsFolder"
@@ -24,6 +25,13 @@ final class ScreenshotLibrary: ObservableObject {
     @Published var autoRename: Bool { didSet { save(Keys.autoRename, autoRename) } }
     @Published var dateInName: Bool { didSet { save(Keys.dateInName, dateInName) } }
     @Published var useModel: Bool { didSet { save(Keys.useModel, useModel) } }
+    /// Name screenshots taken to the clipboard (on by default once Screenshots is on).
+    @Published var nameClipboard: Bool { didSet { defaults.set(nameClipboard, forKey: Keys.clipboard); updateClipboardNamer() } }
+    /// The last clipboard screenshot Pocket named, for the window.
+    @Published private(set) var lastClipboardName: ClipboardScreenshotNamer.Result?
+    /// Called when a clipboard screenshot was named (the menu bar icon gives a short sign).
+    var onClipboardNamed: ((ClipboardScreenshotNamer.Result) -> Void)?
+    private var clipboardNamer: ClipboardScreenshotNamer?
     @Published private(set) var folder: URL
     @Published private(set) var entries: [ScreenshotIndex.Entry] = []
     @Published private(set) var totalCount = 0
@@ -57,6 +65,7 @@ final class ScreenshotLibrary: ObservableObject {
         autoRename = defaults.bool(forKey: Keys.autoRename)
         dateInName = defaults.bool(forKey: Keys.dateInName)
         useModel = defaults.object(forKey: Keys.useModel) as? Bool ?? true
+        nameClipboard = defaults.object(forKey: Keys.clipboard) as? Bool ?? true
         folder = Self.watchedFolder(defaults)
     }
 
@@ -107,20 +116,30 @@ final class ScreenshotLibrary: ObservableObject {
                     Task { @MainActor in self?.changed() }
                 }
                 await service.setPaused(paused)
-                if !paused { await service.start() }
+                // Screenshots that go to the clipboard need no folder, so the Desktop isn't touched.
+                if !paused, watchesFolder { await service.start() }
                 await refreshCounts()
             }
             refresh()
         } catch {
             errorMessage = describe(error)
         }
+        updateClipboardNamer()
         // Follow the user moving the screenshot folder (Screenshot app › Options › Save to).
         folderTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkFolder() }
         }
     }
 
+    private var wasWatchingFolder: Bool?
+
     private func checkFolder() {
+        // Follow switching between saving screenshots to a folder and to the clipboard.
+        let watching = watchesFolder
+        if wasWatchingFolder != nil, wasWatchingFolder != watching, !paused {
+            Task { if watching { await service?.start() } else { await service?.stopWatching() } }
+        }
+        wasWatchingFolder = watching
         let current = Self.watchedFolder(defaults)
         guard current.standardizedFileURL.path != folder.standardizedFileURL.path else { return }
         folder = current
@@ -138,10 +157,31 @@ final class ScreenshotLibrary: ObservableObject {
             if paused {
                 await service?.stopWatching()
                 indexTask?.cancel()
-            } else {
+            } else if watchesFolder {
                 await service?.start()
             }
         }
+        updateClipboardNamer()
+    }
+
+    /// Whether a folder is watched: only when macOS saves screenshots as files.
+    var watchesFolder: Bool { savesToFile }
+
+    private func updateClipboardNamer() {
+        guard enabled, nameClipboard, !paused else {
+            clipboardNamer?.stop()
+            return
+        }
+        if clipboardNamer == nil {
+            let namer = ClipboardScreenshotNamer(useModel: { [weak self] in self?.useModel ?? true })
+            namer.onNamed = { [weak self] result in
+                guard result.rewritten else { return }
+                self?.lastClipboardName = result
+                self?.onClipboardNamed?(result)
+            }
+            clipboardNamer = namer
+        }
+        clipboardNamer?.start()
     }
 
     // MARK: What the window shows
@@ -186,6 +226,11 @@ final class ScreenshotLibrary: ObservableObject {
 
     func refreshCounts() async {
         guard let service else { return }
+        guard watchesFolder else {
+            unindexedCount = 0
+            renameCount = log.records().count
+            return
+        }
         let count = await service.unindexedCount()
         unindexedCount = count
         renameCount = log.records().count

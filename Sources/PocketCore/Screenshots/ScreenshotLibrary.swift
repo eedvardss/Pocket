@@ -24,7 +24,10 @@ public enum ScreenshotFolder {
 
     /// Whether macOS saves screenshots as files at all (it can send them to the clipboard instead).
     public static func savesToFile() -> Bool {
-        let target = CFPreferencesCopyAppValue("target" as CFString, "com.apple.screencapture" as CFString) as? String
+        // macOS 27 keeps screenshots and recordings apart ("target-screenshot"); older versions use "target".
+        let domain = "com.apple.screencapture" as CFString
+        CFPreferencesAppSynchronize(domain)
+        let target = (CFPreferencesCopyAppValue("target-screenshot" as CFString, domain) ?? CFPreferencesCopyAppValue("target" as CFString, domain)) as? String
         return target == nil || target == "file"
     }
 

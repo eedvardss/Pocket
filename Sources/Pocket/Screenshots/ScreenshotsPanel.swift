@@ -162,7 +162,13 @@ struct ScreenshotsView: View {
         let count = library.totalCount == 1 ? "1 screenshot" : "\(library.totalCount) screenshots"
         if let (done, total) = library.indexing { return "\(count) · Reading \(done) of \(total)…" }
         let place = library.folder.lastPathComponent
-        let state = library.paused ? "Paused" : library.autoRename ? "Watching \(place), renaming new ones" : "Watching \(place)"
+        var parts: [String] = []
+        if library.watchesFolder { parts.append(library.autoRename ? "watching \(place), renaming new ones" : "watching \(place)") }
+        if library.nameClipboard {
+            parts.append(library.lastClipboardName.map { "last clipboard screenshot: \($0.name)" } ?? "naming clipboard screenshots")
+        }
+        let joined = parts.joined(separator: ", ")
+        let state = library.paused ? "Paused" : joined.isEmpty ? "Not watching" : joined.prefix(1).uppercased() + joined.dropFirst()
         let filtered = library.query.isEmpty ? "" : " · \(library.entries.count) found"
         return "\(count)\(filtered) · \(state)"
     }
@@ -170,8 +176,8 @@ struct ScreenshotsView: View {
     // MARK: Banner
 
     private var banner: AnyView? {
-        if !library.savesToFile {
-            return AnyView(Notice(symbol: "doc.on.clipboard", text: "Your screenshots go to the clipboard, so there are no files to read. To save them as files, press ⇧⌘5, open Options and choose a folder under Save to."))
+        if !library.savesToFile, !library.nameClipboard {
+            return AnyView(Notice(symbol: "doc.on.clipboard", text: "Your screenshots go to the clipboard. Turn on Name clipboard screenshots in settings to give them names when you paste."))
         }
         if library.unindexedCount > 0, library.indexing == nil, !dismissedExisting {
             let count = library.unindexedCount == 1 ? "1 screenshot" : "\(library.unindexedCount) screenshots"
@@ -187,7 +193,7 @@ struct ScreenshotsView: View {
 
     @ViewBuilder private var content: some View {
         if library.entries.isEmpty {
-            EmptyState(searching: !library.query.isEmpty, query: library.query, paused: library.paused)
+            EmptyState(searching: !library.query.isEmpty, query: library.query, paused: library.paused, savesToFile: library.savesToFile)
         } else {
             ScrollView {
                 Group {
@@ -490,16 +496,18 @@ struct EmptyState: View {
     let searching: Bool
     let query: String
     let paused: Bool
+    var savesToFile = true
 
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: searching ? "text.magnifyingglass" : "camera.viewfinder")
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(.tertiary)
-            Text(searching ? "Nothing matches “\(query)”" : paused ? "Paused" : "New screenshots appear here")
+            Text(searching ? "Nothing matches “\(query)”" : paused ? "Paused" : savesToFile ? "New screenshots appear here" : "Screenshots saved as files appear here")
                 .font(.system(size: 15, weight: .semibold))
             Text(searching ? "Search looks at the words inside each screenshot, what it shows and its name."
-                           : paused ? "Resume to read new screenshots." : "Take one with ⇧⌘4. Pocket reads its text and suggests a name.")
+                           : paused ? "Resume to read new screenshots." : savesToFile ? "Take one with ⇧⌘4. Pocket reads its text and suggests a name."
+                           : "Screenshots you copy with ⌃⇧⌘4 are named on the clipboard instead: paste one into Finder or a chat to see its name.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -531,17 +539,20 @@ struct ScreenshotsSetup: View {
             VStack(alignment: .leading, spacing: 10) {
                 point("lock.shield", "Everything happens on this Mac. Nothing is uploaded.")
                 point("character.cursor.ibeam", "Files keep their names unless you turn on renaming. Renames can be undone.")
-                point("folder", "Watches \(library.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")), where macOS saves screenshots.")
+                if library.savesToFile {
+                    point("folder", "Watches \(library.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")), where macOS saves screenshots.")
+                }
+                point("doc.on.clipboard", "Screenshots copied to the clipboard paste as a file with a good name.")
             }
             .frame(maxWidth: 420, alignment: .leading)
             if !library.savesToFile {
-                Notice(symbol: "doc.on.clipboard", text: "Right now your screenshots go to the clipboard. Pocket can only read screenshots saved as files: press ⇧⌘5, open Options and pick a folder.")
+                Notice(symbol: "doc.on.clipboard", text: "Your screenshots go to the clipboard. Pocket names them there, so pasting gives a file with a good name. No folder access is needed.")
                     .frame(maxWidth: 520)
             }
             Button("Turn On Screenshots", action: library.enable)
                 .buttonStyle(PillButtonStyle(filled: true))
                 .keyboardShortcut(.defaultAction)
-            Text("macOS may ask to let Pocket see that folder.")
+            Text(library.savesToFile ? "macOS may ask to let Pocket see that folder." : "Nothing is read from your Desktop.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
@@ -569,6 +580,9 @@ struct ScreenshotsSettings: View {
 
             row("Read new screenshots", "Pause to stop reading and renaming for now.",
                 isOn: Binding(get: { !library.paused }, set: { library.setPaused(!$0) }))
+            row("Name clipboard screenshots",
+                "Screenshots taken to the clipboard (⌃⇧⌘4) paste as a file with a good name, ready a second or two after you take them. Paste sooner and Finder copies are renamed in place; uploads to chats and websites keep the name they were pasted with. The image itself is kept as it is, and Pocket’s copies are deleted after a day.",
+                isOn: $library.nameClipboard)
             row("Rename new screenshots",
                 "Off: names are only suggested, files keep the names macOS gave them. On: new screenshots are renamed within seconds, never older ones. Every rename can be undone.",
                 isOn: $library.autoRename)

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = makeMenu()
         if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
         // Screenshots keeps reading new screenshots in the background once it has been turned on.
+        screenshotLibrary.onClipboardNamed = { [weak self] result in self?.flashNamed(result.name) }
         screenshotLibrary.startIfEnabled()
 
         openWindowsFromArguments()
@@ -115,6 +116,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func speedTest() { show("speedtest") { SpeedTestPanel() } }
     @objc func macCheck() { show("maccheck") { MacCheckPanel() } }
     @objc func screenshots() { show("screenshots") { ScreenshotsPanel(library: screenshotLibrary) } }
+
+    /// A quiet sign that a clipboard screenshot got its name: the menu bar icon turns into a tick for a moment.
+    func flashNamed(_ name: String) {
+        guard let button = statusItem.button else { return }
+        let normal = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Pocket")
+        button.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: "Named \(name)")
+        button.toolTip = "Clipboard screenshot named “\(name).png”"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak button] in
+            button?.image = normal
+            button?.toolTip = "Pocket"
+        }
+    }
 
     /// Opens a file in Blackout, which saves a redacted copy and never changes the original.
     func openInBlackout(_ url: URL) {
