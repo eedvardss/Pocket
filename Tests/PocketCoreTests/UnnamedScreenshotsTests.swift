@@ -104,6 +104,29 @@ final class UnnamedScreenshotsTests: XCTestCase {
         XCTAssertEqual(nothingAllowed.map(\.lastPathComponent), ["Screenshot (2).png"], "unknown counts as not allowed")
     }
 
+    /// The user's real folder layout (synthetic files): every one is found, none is excluded by mistake.
+    func testRealFolderShapesAreAllFound() throws {
+        let paths = [
+            "Documents/Codex/2026-05-12/do-you-see-the-connected-redmi/recovered-redmi-13/DCIM/Screenshots/Screenshot_2024-03-01-12-34-56-789_com.example.jpg",
+            "Downloads/_Organized/Backups and Exports/Takeout-16/My Activity/Gemini Apps/Screenshot 2024-01-02 123456.png",
+            "Documents/Game/Saved/Screenshots/MacEditor/ScreenShot00000.png",
+            "Downloads/Screenshot 2024-05-06 101112.png",
+            "Documents/Fluxion/Fluxion/img/bookshelf/Screenshot from 2023-07-08 09-10-11.png",
+        ]
+        for path in paths {
+            try file(path)
+            XCTAssertFalse(UnnamedScreenshots.isExcluded(home.appendingPathComponent(path), home: home), path)
+        }
+        // Build output and caches next to them are skipped.
+        try file("Documents/Codex/app/build/outputs/Screenshot (1).png")
+        try file("Documents/Codex/app/.gradle/Screenshot (2).png")
+        let found = UnnamedScreenshots.scanAllowed(home: home, access: ["Desktop": .granted, "Documents": .granted, "Downloads": .granted])
+        XCTAssertEqual(Set(found.map { String($0.path.dropFirst(home.path.count + 1)) }), Set(paths))
+        let folders = UnnamedScreenshots.folders(found)
+        XCTAssertEqual(folders.count, 5)
+        XCTAssertFalse(folders.first { $0.name == "Screenshots" && $0.url.path.contains("DCIM") }!.checkedByDefault, "phone backup")
+    }
+
     func testWalkIsCapped() throws {
         for index in 0..<30 { try file("Pictures/Screenshot (\(index)).png") }
         XCTAssertLessThan(UnnamedScreenshots.scan(home, home: home, limit: 10).count, 30)

@@ -59,6 +59,8 @@ final class ScreenshotLibrary: ObservableObject {
     private var unnamedFinder: UnnamedScreenshotFinder?
     private var namingTask: Task<Void, Never>?
     private static let accessKey = "unnamedFolderAccess"
+    /// What the last walk of the disk found (Spotlight doesn't show Pocket the protected folders).
+    private static let walkKey = "unnamedWalk"
     private let logger = Logger(subsystem: "lv.edvards.Pocket", category: "unnamed")
 
     private(set) var service: ScreenshotService?
@@ -118,6 +120,8 @@ final class ScreenshotLibrary: ObservableObject {
     /// Starts looking (Spotlight's metadata only, kept up to date) the first time the window opens.
     func findUnnamed() {
         guard unnamedFinder == nil else { return }
+        diskUnnamed = (defaults.stringArray(forKey: Self.walkKey) ?? []).map { URL(fileURLWithPath: $0) }
+        walked = defaults.object(forKey: Self.walkKey) != nil
         let finder = UnnamedScreenshotFinder()
         finder.changed = { [weak self] files in
             self?.spotlightUnnamed = files
@@ -138,8 +142,12 @@ final class ScreenshotLibrary: ObservableObject {
     /// Some protected folder hasn't been looked in yet (macOS hides them from Spotlight for Pocket until
     /// the user allows it).
     var canLookFurther: Bool {
-        UnnamedScreenshots.protectedFolders.contains { (folderAccess[$0] ?? .unknown) == .unknown }
+        // Also until a walk of the disk has finished once: Spotlight alone never shows Pocket those folders.
+        !walked || UnnamedScreenshots.protectedFolders.contains { (folderAccess[$0] ?? .unknown) == .unknown }
     }
+
+    /// A walk of the disk has finished at least once.
+    @Published private(set) var walked = false
 
     var deniedFolders: [String] {
         UnnamedScreenshots.protectedFolders.filter { folderAccess[$0] == .denied }
@@ -162,6 +170,8 @@ final class ScreenshotLibrary: ObservableObject {
         folderAccess = access
         defaults.set(access.mapValues(\.rawValue), forKey: Self.accessKey)
         diskUnnamed = found
+        defaults.set(found.map(\.path), forKey: Self.walkKey)
+        walked = true
         lookingForUnnamed = false
         updateUnnamed()
         unnamedFinder?.restart()
@@ -213,7 +223,10 @@ final class ScreenshotLibrary: ObservableObject {
     /// Shows unnamed screenshots and naming progress without looking or naming (tests and design renders).
     func previewUnnamed(_ folders: [UnnamedScreenshots.Folder], naming: UnnamedScreenshots.Progress? = nil, needsAccess: Set<String> = [],
                         access: [String: UnnamedScreenshots.FolderAccess]? = nil, looking: Bool = false) {
-        if let access { folderAccess = access }
+        if let access {
+            folderAccess = access
+            walked = !access.isEmpty
+        }
         lookingForUnnamed = looking
         unnamedFolders = folders
         self.naming = naming

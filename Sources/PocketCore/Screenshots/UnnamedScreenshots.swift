@@ -40,7 +40,10 @@ public enum UnnamedScreenshots {
     /// Folders never looked in: the Library and Trash, anything hidden, apps and bundles, code and its
     /// build and dependency folders, and the user's work projects.
     static let skippedFolders: Set<String> = ["library", "node_modules", "deriveddata", "intermediate", "site-packages",
-                                              "pods", "carthage", "__pycache__", "venv", "bower_components", "vendor"]
+                                              "pods", "carthage", "__pycache__", "venv", "bower_components", "vendor",
+                                              // Build output, caches and SDKs: millions of files, never screenshots.
+                                              "build", "dist", "out", "gradle", "caches", "cache", "sdk", "third_party",
+                                              "deps", "generated", "artifacts", "coverage", "deriveddatacache"]
     static let skippedFragments = ["primum", "costpocket"]
 
     public static func isExcluded(_ url: URL, home: URL) -> Bool {
@@ -93,15 +96,19 @@ public enum UnnamedScreenshots {
     }
 
     /// Scans a folder tree on disk, reading only names and folder entries: when Spotlight can't see a folder
-    /// (macOS hides protected folders from apps without access) and for tests. Stops after `limit` entries.
-    public static func scan(_ root: URL, home: URL, skipping: Set<String> = [], limit: Int = 300_000) -> [URL] {
+    /// (macOS hides protected folders from an app's Spotlight search) and for tests. Stops at `deadline`.
+    public static func scan(_ root: URL, home: URL, skipping: Set<String> = [], deadline: Date = .distantFuture,
+                            limit: Int = .max) -> [URL] {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var found: [URL] = []
         var seen = 0
         for case let url as URL in walker {
             seen += 1
-            if seen > limit { break }
+            if seen > limit || (seen % 4096 == 0 && Date() > deadline) {
+                unnamedLog.notice("walk stopped early after \(seen, privacy: .public) entries")
+                break
+            }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 if skipping.contains(canonical(url)) || isExcluded(url.appendingPathComponent("x"), home: home) { walker.skipDescendants() }
                 continue
@@ -139,12 +146,24 @@ public enum UnnamedScreenshots {
         return states
     }
 
-    /// Everything unnamed on disk where Pocket may look: the protected folders it was allowed into, and the
-    /// rest of the home folder (never the protected folders it wasn't allowed into, so macOS doesn't ask).
-    public static func scanAllowed(home: URL, access: [String: FolderAccess]) -> [URL] {
-        let blocked = Set(protectedFolders.filter { access[$0] != .granted }.map { canonical(home.appendingPathComponent($0)) })
-        let found = scan(home, home: home, skipping: blocked)
-        unnamedLog.notice("disk walk found \(found.count, privacy: .public), skipping \(blocked.count, privacy: .public) protected folders")
+    /// Everything unnamed on disk where Pocket may look: the protected folders it was allowed into (most
+    /// likely places first), then the rest of the home folder; never the protected folders it wasn't allowed
+    /// into, so macOS doesn't ask. Gives up after `budget` seconds.
+    public static func scanAllowed(home: URL, access: [String: FolderAccess], budget: TimeInterval = 240) -> [URL] {
+        let started = Date(), deadline = started.addingTimeInterval(budget)
+        let allowed = ["Downloads", "Desktop"].filter { access[$0] == .granted } + ["Pictures"]
+            + ["Documents"].filter { access[$0] == .granted }
+        var found: [URL] = []
+        for name in allowed {
+            let before = found.count
+            found += scan(home.appendingPathComponent(name), home: home, deadline: deadline)
+            unnamedLog.notice("walk \(name, privacy: .public): \(found.count - before, privacy: .public)")
+        }
+        // The rest of the home folder, without what was just walked or wasn't allowed.
+        let done = Set((protectedFolders + ["Pictures"]).map { canonical(home.appendingPathComponent($0)) })
+        let rest = scan(home, home: home, skipping: done, deadline: deadline)
+        found += rest
+        unnamedLog.notice("walk rest of home: \(rest.count, privacy: .public); total \(found.count, privacy: .public) in \(Int(Date().timeIntervalSince(started)), privacy: .public)s")
         return found
     }
 
@@ -302,16 +321,23 @@ public final class UnnamedScreenshotFinder {
         query.disableUpdates()
         defer { query.enableUpdates() }
         var found: [URL] = []
+        var areas: [String: Int] = [:], reasons: [String: Int] = [:]
         for index in 0..<query.resultCount {
             guard let item = query.result(at: index) as? NSMetadataItem,
                   let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else { continue }
             let url = URL(fileURLWithPath: path)
             let capture = (item.value(forAttribute: "kMDItemIsScreenCapture") as? NSNumber)?.boolValue ?? false
-            if UnnamedScreenshots.isUnnamed(url.lastPathComponent, isScreenCapture: capture),
-               !UnnamedScreenshots.isExcluded(url, home: home) {
-                found.append(url)
-            }
+            let named = !UnnamedScreenshots.isUnnamed(url.lastPathComponent, isScreenCapture: capture)
+            let excluded = UnnamedScreenshots.isExcluded(url, home: home)
+            if !named, !excluded { found.append(url) }
+            let top = url.path.hasPrefix(home.path + "/")
+                ? String(url.path.dropFirst(home.path.count + 1).split(separator: "/").first ?? "") : "outside"
+            let area = UnnamedScreenshots.protectedFolders.contains(top) || top == "Pictures" || top == "Library" ? top : "other"
+            areas[area, default: 0] += 1
+            reasons[excluded ? "excluded" : named ? "has a name" : "unnamed", default: 0] += 1
         }
+        unnamedLog.notice("query by area: \(areas.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "), privacy: .public)")
+        unnamedLog.notice("query by reason: \(reasons.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "), privacy: .public)")
         unnamedLog.notice("query results \(query.resultCount, privacy: .public), unnamed \(found.count, privacy: .public)")
         for folder in UnnamedScreenshots.folders(found) {
             let label = folder.url.pathComponents.suffix(2).joined(separator: "/")
