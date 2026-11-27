@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cleanTextItem: NSMenuItem!
     private static let cleanTextKey = "cleanCopiedText"
     private(set) var statusItem: NSStatusItem!
-    private var panels: [String: Panel] = [:]
+    private var panels: [String: PocketWindow] = [:]
     let screenshotLibrary = ScreenshotLibrary()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--screenshots") { screenshots() }
     }
 
-    private func show(_ key: String, make: () -> Panel) {
+    private func show(_ key: String, make: () -> PocketWindow) {
         let panel = panels[key] ?? make()
         panels[key] = panel
         panel.present()

@@ -75,6 +75,44 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(download.downloaded_path(stdout, folder), str(second))
             self.assertEqual(download.downloaded_path("nothing useful", folder), folder)
 
+    def test_video_command_reports_progress(self):
+        command = download.build_command(request())
+        self.assertIn("--progress", command)
+        self.assertIn("--newline", command)
+        self.assertNotIn("--no-progress", command)
+        template = command[command.index("--progress-template") + 1]
+        self.assertTrue(template.startswith("download:" + download.PROGRESS_MARK))
+
+    def test_progress_adds_up_video_and_audio(self):
+        progress = download.Progress()
+        self.assertTrue(progress.feed("POCKET-INFO abc|A | title|300|100|NA"))
+        self.assertEqual((progress.video_id, progress.title, progress.total), ("abc", "A | title", 400))
+        self.assertEqual(progress.fraction, 0)
+        progress.feed("POCKET-PROGRESS 137|150|300")
+        self.assertAlmostEqual(progress.fraction, 150 / 400)
+        progress.feed("POCKET-PROGRESS 137|300|300")
+        progress.feed("POCKET-PROGRESS 251|50|100")
+        self.assertAlmostEqual(progress.fraction, 350 / 400)
+        self.assertFalse(progress.feed("/Downloads/A title [abc].mp4"))
+
+    def test_progress_without_known_size_is_unknown(self):
+        progress = download.Progress()
+        progress.feed("POCKET-INFO abc|Title|NA|NA|NA")
+        progress.feed("POCKET-PROGRESS 18|100|NA")
+        self.assertIsNone(progress.fraction)
+        progress.feed("POCKET-PROGRESS 18|100|400")
+        self.assertAlmostEqual(progress.fraction, 0.25)
+
+    def test_cancel_removes_only_this_downloads_unfinished_pieces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            names = ["Clip [abc] [1080p].f137.mp4.part", "Clip [abc] [1080p].f251.webm", "Clip [abc] [1080p].mp4.ytdl",
+                     "Clip [abc] [1080p].mp4", "Other [xyz] [720p].f137.mp4.part", "notes.part"]
+            for name in names:
+                (Path(folder) / name).write_text("x")
+            download.remove_partial_files(folder, "abc", started=0)
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()),
+                             sorted(["Clip [abc] [1080p].mp4", "Other [xyz] [720p].f137.mp4.part", "notes.part"]))
+
 
 if __name__ == "__main__":
     unittest.main()

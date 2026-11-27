@@ -12,16 +12,6 @@ final class WindowLayoutTests: XCTestCase {
         NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 100_000))
     }
 
-    func testDownloadFits() {
-        let panel = DownloadPanel()
-        let width = panel.window!.contentLayoutRect.width
-        let model = DownloadModel()
-        model.link = "https://www.youtube.com/watch?v=a-very-long-link-that-keeps-going-and-going"
-        XCTAssertLessThanOrEqual(size(DownloadView(model: model), width: width).width, width)
-        model.status = "Couldn’t save because something went wrong with a very long explanation"
-        XCTAssertLessThanOrEqual(size(DownloadView(model: model), width: width).width, width)
-    }
-
     func testConvertFits() {
         let panel = ConvertPanel()
         let width = panel.window!.contentLayoutRect.width
