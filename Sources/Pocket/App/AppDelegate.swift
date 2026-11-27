@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let cleanTextKey = "cleanCopiedText"
     private(set) var statusItem: NSStatusItem!
     private var panels: [String: Panel] = [:]
+    let screenshotLibrary = ScreenshotLibrary()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -21,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "Pocket"
         statusItem.menu = makeMenu()
         if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
+        // Screenshots keeps reading new screenshots in the background once it has been turned on.
+        screenshotLibrary.startIfEnabled()
 
         openWindowsFromArguments()
         #if DEBUG
@@ -43,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Lyrics", #selector(toggleLyrics), "")
         item("Speed Test", #selector(speedTest), "")
         item("Mac Check", #selector(macCheck), "")
+        item("Screenshots", #selector(screenshots), "")
         menu.addItem(.separator())
         item("Lock Keyboard", #selector(lockKeyboard), "")
         cleanTextItem = NSMenuItem(title: "Clean Copied Text", action: #selector(toggleCleanText), keyEquivalent: "")
@@ -94,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--lyrics") { toggleLyrics() }
         if arguments.contains("--speedtest") { speedTest() }
         if arguments.contains("--maccheck") { macCheck() }
+        if arguments.contains("--screenshots") { screenshots() }
     }
 
     private func show(_ key: String, make: () -> Panel) {
@@ -109,6 +114,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleLyrics() { lyrics.toggle() }
     @objc func speedTest() { show("speedtest") { SpeedTestPanel() } }
     @objc func macCheck() { show("maccheck") { MacCheckPanel() } }
+    @objc func screenshots() { show("screenshots") { ScreenshotsPanel(library: screenshotLibrary) } }
+
+    /// Opens a file in Blackout, which saves a redacted copy and never changes the original.
+    func openInBlackout(_ url: URL) {
+        show("blackout") { BlackoutPanel() }
+        (panels["blackout"] as? BlackoutPanel)?.model.load({ try RedactionDocument(url: url) }, source: url)
+    }
+
+    /// Puts an image on a new Sketch page to draw over.
+    func openInSketch(_ url: URL, name: String) {
+        show("sketch") { SketchPanel() }
+        (panels["sketch"] as? SketchPanel)?.addImagePage(url, name: name)
+    }
     @objc func lockKeyboard() { keyboardLock.start() }
     @objc func toggleCleanText() { setCleanText(!clipboardCleaner.isRunning) }
 

@@ -37,6 +37,7 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 | **Lyrics** | A floating, synced lyrics overlay for Spotify |
 | **Speed Test** | Measures download, upload, latency and responsiveness |
 | **Mac Check** | Says in one sentence why your Mac is hot, slow or noisy, and what fills the disk |
+| **Screenshots** | Reads the text in new screenshots, suggests short names and finds any screenshot by the words in it |
 | **Lock Keyboard** | Blocks the keyboard for two minutes while you clean it |
 | **Clean Copied Text** | Strips fonts, sizes, colours and links from text the moment you copy it |
 
@@ -106,6 +107,17 @@ Pocket watches every running program for five seconds, then answers in one sente
 - **Find Big Stuff.** Measures the usual space hogs: Xcode build files and simulators, app and developer caches, Ollama models, Applications and the other folders in your home folder. Desktop, Documents, Downloads and media libraries are skipped, so macOS never asks for permission. Each row opens in Finder.
 
 Mac Check only reads. It never deletes, force-quits or asks for an admin password, and nothing leaves the Mac.
+
+### Screenshots
+
+Turn it on once and Pocket reads each new screenshot or screen recording macOS saves (to the folder chosen in the Screenshot app, the Desktop by default), recognises its text on the Mac, and suggests a short name such as `xcode-no-such-module-alamofire-error`. Names come from Apple's on-device model where it supports the text's language, otherwise from the text itself (an error message, the window's title, a heading), and finally from the date.
+
+- **Renaming is off by default.** Files keep the names macOS gave them and the suggestion is shown instead, because a rename breaks anything that already points at the file. Turn on **Rename new screenshots** to rename them within seconds of being taken: only screenshots under ten minutes old that still have their macOS name, never older ones, never files outside that folder, never over an existing file. **Restore Original Names** undoes every rename.
+- **Search** the words inside screenshots and their names, accents optional (`kluda` finds `kļūda`). Grid or list, newest first, with Quick Look (Space), Copy Image, Copy Text, Show in Finder, drag and drop, and Move to Trash after asking.
+- **Black Out…** opens a screenshot in Blackout and **Mark Up in Sketch** puts it on a new Sketch page. Both leave the screenshot itself unchanged.
+- Screenshots that were already there are read only if you say so, and keep their names. **Pause** stops everything; the index (in Application Support, readable only by you) can be rebuilt or cleared at any time.
+
+Vision has no Latvian model, so Latvian text is read with the closest Latin-script models: words are found, though some accents may be lost. Search ignores accents either way. If your screenshots go to the clipboard instead of a folder, there's nothing to read: Pocket says so and how to change it.
 
 ### Lock Keyboard
 
@@ -203,6 +215,7 @@ The Swift suite covers:
 - **Lyrics:** LRC parsing and track matching.
 - **Clean Copied Text:** formatting removal on a private pasteboard, invisible-character cleanup, and every skip rule (images, files, password managers, excluded apps).
 - **Speed Test:** progress parsing and result building, plus the runner driven by a fake `networkQuality` (no network needed).
+- **Screenshots:** name slugs (Latvian accents, Cyrillic), the naming fallbacks, grounding of model names, macOS screenshot names and dates, collisions, waiting for a file to finish writing, renaming and restoring, the search index, the folder watcher service with fake readers, and the window driven against synthetic screenshots.
 - **Mac Check:** `ps` parsing, helper-to-app grouping, the one-sentence rules, battery health, startup items, folder sizing (including folders it can't read), and the window in every state.
 - **Sketch:**
   - the freehand engine matches the reference perfect-freehand output to 1e-6
@@ -224,6 +237,7 @@ Pocket has no accounts, analytics or telemetry. It talks to the network only whe
 | Lyrics | Song metadata only, to [LRCLIB](https://lrclib.net) |
 | Speed Test | Test traffic to Apple's `networkQuality` servers |
 | Mac Check | Nothing: it reads processes, sensors and folder sizes locally |
+| Screenshots | Nothing: text recognition and naming run on the Mac |
 | Convert, Blackout, Sketch, Clean Copied Text | Nothing: all processing is local |
 
 ## Third-party software

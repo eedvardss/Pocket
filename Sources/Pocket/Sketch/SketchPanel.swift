@@ -77,6 +77,17 @@ final class SketchPanel: Panel, NSWindowDelegate {
         }
     }
 
+    /// Puts an image on a new page of its own (Screenshots' "Mark Up"). The image file isn't changed.
+    func addImagePage(_ url: URL, name: String) {
+        let editor = controller.editor
+        let id = editor.addPage()
+        editor.renamePage(id, to: name)
+        canvas.layoutSubtreeIfNeeded()
+        let center = editor.screenToPage(CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+        SketchClipboard.importImageFiles([url], into: editor, store: controller.store, at: center)
+        editor.zoomToFit(viewSize: canvas.bounds.size)
+    }
+
     private func insertImage() {
         guard let window else { return }
         let panel = NSOpenPanel()

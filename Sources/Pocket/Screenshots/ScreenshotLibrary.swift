@@ -1,0 +1,316 @@
+import Cocoa
+import PocketCore
+import QuickLookThumbnailing
+import SwiftUI
+
+/// The app's side of Screenshots: settings, the background service, and what the window shows.
+@MainActor
+final class ScreenshotLibrary: ObservableObject {
+    enum Keys {
+        static let enabled = "screenshotsEnabled"
+        static let paused = "screenshotsPaused"
+        static let autoRename = "screenshotsAutoRename"
+        static let dateInName = "screenshotsDateInName"
+        static let useModel = "screenshotsUseModel"
+        static let since = "screenshotsSince"
+        /// A different folder to watch instead of the system one (for testing: `-screenshotsFolder /path`).
+        static let folderOverride = "screenshotsFolder"
+        /// Where the index and rename log live, instead of Application Support (for testing).
+        static let dataOverride = "screenshotsDataFolder"
+    }
+
+    @Published private(set) var enabled: Bool
+    @Published private(set) var paused: Bool
+    @Published var autoRename: Bool { didSet { save(Keys.autoRename, autoRename) } }
+    @Published var dateInName: Bool { didSet { save(Keys.dateInName, dateInName) } }
+    @Published var useModel: Bool { didSet { save(Keys.useModel, useModel) } }
+    @Published private(set) var folder: URL
+    @Published private(set) var entries: [ScreenshotIndex.Entry] = []
+    @Published private(set) var totalCount = 0
+    @Published var query = "" { didSet { scheduleSearch() } }
+    /// (done, total) while reading existing screenshots.
+    @Published private(set) var indexing: (Int, Int)?
+    @Published private(set) var unindexedCount = 0
+    @Published private(set) var renameCount = 0
+    @Published private(set) var errorMessage: String?
+
+    private(set) var service: ScreenshotService?
+    private var folderTimer: Timer?
+    private var searchTask: Task<Void, Never>?
+    private var indexTask: Task<Void, Never>?
+    private let defaults: UserDefaults
+    private let indexURL: URL
+    private let log: RenameLog
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.string(forKey: Keys.dataOverride), !data.isEmpty {
+            let folder = URL(fileURLWithPath: (data as NSString).expandingTildeInPath, isDirectory: true)
+            indexURL = folder.appendingPathComponent("index.sqlite")
+            log = RenameLog(url: folder.appendingPathComponent("renames.jsonl"))
+        } else {
+            indexURL = ScreenshotIndex.defaultURL
+            log = RenameLog()
+        }
+        enabled = defaults.bool(forKey: Keys.enabled)
+        paused = defaults.bool(forKey: Keys.paused)
+        autoRename = defaults.bool(forKey: Keys.autoRename)
+        dateInName = defaults.bool(forKey: Keys.dateInName)
+        useModel = defaults.object(forKey: Keys.useModel) as? Bool ?? true
+        folder = Self.watchedFolder(defaults)
+    }
+
+    static func watchedFolder(_ defaults: UserDefaults) -> URL {
+        if let path = defaults.string(forKey: Keys.folderOverride), !path.isEmpty {
+            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return ScreenshotFolder.current()
+    }
+
+    private func save(_ key: String, _ value: Bool) {
+        defaults.set(value, forKey: key)
+        pushSettings()
+    }
+
+    private var settings: ScreenshotService.Settings {
+        ScreenshotService.Settings(autoRename: autoRename, dateInName: dateInName, useModel: useModel)
+    }
+
+    private func pushSettings() {
+        let settings = settings
+        Task { await service?.update(settings) }
+    }
+
+    // MARK: Starting and stopping
+
+    func startIfEnabled() {
+        if enabled { start() }
+    }
+
+    /// Turns Screenshots on: from now on new screenshots in the folder are read and named.
+    func enable() {
+        defaults.set(true, forKey: Keys.enabled)
+        if defaults.object(forKey: Keys.since) == nil { defaults.set(Date(), forKey: Keys.since) }
+        enabled = true
+        start()
+    }
+
+    private func start() {
+        guard service == nil else { return }
+        do {
+            let index = try ScreenshotIndex(url: indexURL)
+            let since = defaults.object(forKey: Keys.since) as? Date ?? Date()
+            let service = ScreenshotService(index: index, log: log, folder: folder, settings: settings, since: since)
+            self.service = service
+            Task {
+                await service.setOnChange { [weak self] in
+                    Task { @MainActor in self?.changed() }
+                }
+                await service.setPaused(paused)
+                if !paused { await service.start() }
+                await refreshCounts()
+            }
+            refresh()
+        } catch {
+            errorMessage = describe(error)
+        }
+        // Follow the user moving the screenshot folder (Screenshot app › Options › Save to).
+        folderTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkFolder() }
+        }
+    }
+
+    private func checkFolder() {
+        let current = Self.watchedFolder(defaults)
+        guard current.standardizedFileURL.path != folder.standardizedFileURL.path else { return }
+        folder = current
+        Task {
+            await service?.setFolder(current)
+            await refreshCounts()
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        defaults.set(paused, forKey: Keys.paused)
+        Task {
+            await service?.setPaused(paused)
+            if paused {
+                await service?.stopWatching()
+                indexTask?.cancel()
+            } else {
+                await service?.start()
+            }
+        }
+    }
+
+    // MARK: What the window shows
+
+    private var changeScheduled = false
+
+    /// Called by the service whenever the index changes; coalesced so bursts refresh once.
+    private func changed() {
+        guard !changeScheduled else { return }
+        changeScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            changeScheduled = false
+            refresh()
+        }
+    }
+
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            refresh()
+        }
+    }
+
+    func refresh() {
+        guard let index = service?.index else { return }
+        let query = query
+        let log = log
+        Task.detached(priority: .userInitiated) {
+            let found = index.search(query)
+            let total = index.count
+            let renames = log.records().count
+            await MainActor.run {
+                self.entries = found
+                self.totalCount = total
+                self.renameCount = renames
+            }
+        }
+    }
+
+    func refreshCounts() async {
+        guard let service else { return }
+        let count = await service.unindexedCount()
+        unindexedCount = count
+        renameCount = log.records().count
+    }
+
+    // MARK: Actions
+
+    func indexExisting() {
+        guard let service, indexTask == nil else { return }
+        indexing = (0, unindexedCount)
+        indexTask = Task {
+            await service.indexExisting { done, total in
+                Task { @MainActor in self.indexing = (done, total) }
+            }
+            indexing = nil
+            indexTask = nil
+            await refreshCounts()
+            refresh()
+        }
+    }
+
+    func rebuild() {
+        guard let service, indexTask == nil else { return }
+        indexing = (0, 0)
+        indexTask = Task {
+            await service.rebuild { done, total in
+                Task { @MainActor in self.indexing = (done, total) }
+            }
+            indexing = nil
+            indexTask = nil
+            await refreshCounts()
+            refresh()
+        }
+    }
+
+    func clearIndex() {
+        guard confirm("Clear the screenshot index?",
+                      "Pocket forgets the text it read from your screenshots. The screenshots themselves stay where they are.",
+                      button: "Clear") else { return }
+        Task {
+            await service?.clearIndex()
+            await refreshCounts()
+        }
+    }
+
+    func restoreOriginalNames() {
+        let count = log.records().count
+        guard count > 0, confirm("Restore \(count == 1 ? "1 original name" : "\(count) original names")?",
+                                 "Screenshots Pocket renamed get the names macOS gave them back.", button: "Restore") else { return }
+        Task {
+            guard let result = await service?.restoreOriginalNames() else { return }
+            if result.skipped > 0 {
+                let alert = NSAlert()
+                alert.messageText = "Restored \(result.restored.count), skipped \(result.skipped)"
+                alert.informativeText = "Skipped screenshots were moved, deleted, or their old name is taken again. They stay on the list, so you can try again later."
+                alert.runModal()
+            }
+            await refreshCounts()
+        }
+    }
+
+    func rename(_ entry: ScreenshotIndex.Entry) {
+        Task {
+            do {
+                _ = try await service?.renameToSuggestion(id: entry.id)
+            } catch {
+                Dialogs.showError(error)
+            }
+        }
+    }
+
+    func moveToTrash(_ entry: ScreenshotIndex.Entry) {
+        guard confirm("Move “\(entry.fileName)” to the Trash?", "You can put it back from the Trash.", button: "Move to Trash") else { return }
+        NSWorkspace.shared.recycle([entry.url]) { _, error in
+            Task { @MainActor in
+                if let error { Dialogs.showError(error) } else { await self.service?.forget(id: entry.id) }
+            }
+        }
+    }
+
+    func copyImage(_ entry: ScreenshotIndex.Entry) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        if let image = NSImage(contentsOf: entry.url) {
+            board.writeObjects([image, entry.url as NSURL])
+        } else {
+            board.writeObjects([entry.url as NSURL])
+        }
+    }
+
+    func copyText(_ entry: ScreenshotIndex.Entry) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(entry.text, forType: .string)
+    }
+
+    private func confirm(_ title: String, _ detail: String, button: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Whether macOS currently saves screenshots as files (it can put them on the clipboard instead).
+    var savesToFile: Bool { defaults.string(forKey: Keys.folderOverride) != nil || ScreenshotFolder.savesToFile() }
+
+    var modelAvailable: Bool { ScreenshotReading.modelCanName(language: "en") }
+}
+
+/// Small thumbnails, made by Quick Look and kept in memory.
+@MainActor
+final class ThumbnailCache {
+    static let shared = ThumbnailCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    func image(for url: URL, size: CGSize) async -> NSImage? {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)|\(modified)|\(Int(size.width))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                                   representationTypes: .thumbnail)
+        guard let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
+        let image = thumbnail.nsImage
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
