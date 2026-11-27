@@ -168,7 +168,8 @@ public enum ScreenshotRenamer {
     public static func rename(_ url: URL, to name: String, in folder: URL, dateSuffix: String? = nil,
                               customPrefix: String? = nil, log: RenameLog) throws -> URL? {
         guard url.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path,
-              ScreenshotNaming.isSystemName(url.lastPathComponent, customPrefix: customPrefix) else { return nil }
+              ScreenshotNaming.isSystemName(url.lastPathComponent, customPrefix: customPrefix)
+                || UnnamedScreenshots.isUnnamed(url.lastPathComponent, customPrefix: customPrefix) else { return nil }
         guard let slug = ScreenshotNaming.slug(name, maximumWords: 12, maximumLength: 80) else { return nil }
         let base = dateSuffix.map { "\(slug)-\($0)" } ?? slug
         let fileName = ScreenshotNaming.uniqueFileName(base, extension: url.pathExtension) {

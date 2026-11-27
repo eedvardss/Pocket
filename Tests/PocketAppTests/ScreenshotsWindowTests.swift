@@ -83,6 +83,24 @@ final class ScreenshotsWindowTests: XCTestCase {
         library.query = ""
         try await waitUntil { library.entries.count == 3 }
         try await render(ScreenshotsView(library: library, quickLook: { _ in }, showingSettings: true), "6 settings")
+
+        // Unnamed screenshots elsewhere (synthetic folders; nothing is looked for or renamed here).
+        let base = URL(fileURLWithPath: "/Users/someone")
+        func files(_ folder: String, _ count: Int) -> [URL] {
+            (0..<count).map { base.appendingPathComponent(folder).appendingPathComponent("Screenshot_2023110\($0 % 9)-\(1000 + $0).png") }
+        }
+        let folders = UnnamedScreenshots.folders(files("Pictures/Old phone/DCIM/Screenshots", 257) + files("Takeout/Photos", 8)
+            + files("Projects/Game/Saved/Screenshots", 6) + files("Downloads", 2) + files("Notes/img", 1))
+        XCTAssertEqual(folders.filter(\.checkedByDefault).map(\.count), [8, 6, 2, 1], "the phone backup starts unchecked")
+        library.previewUnnamed(folders)
+        XCTAssertEqual(library.chosenFiles.count, 17)
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "7 name unnamed")
+        library.previewUnnamed(folders, needsAccess: [base.appendingPathComponent("Downloads").path])
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }, selection: folders.count, showingUnnamed: true),
+                         "8 choose folders", light: true)
+        library.previewUnnamed(folders, naming: UnnamedScreenshots.Progress(done: 3, total: 17, renamed: 3))
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "9 naming")
+        library.previewUnnamed([])
         try writeOverview()
 
         // Pausing stops new screenshots from being read.

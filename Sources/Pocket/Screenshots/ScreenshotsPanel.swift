@@ -23,6 +23,7 @@ final class ScreenshotsPanel: SpotlightPanel, QLPreviewPanelDataSource, QLPrevie
 
     override func present() {
         super.present()
+        library.findUnnamed()
         library.refresh()
         Task { await library.refreshCounts() }
     }
@@ -71,20 +72,29 @@ struct ScreenshotsView: View {
 
     @State private var selection: Int
     @State private var showingSettings: Bool
+    /// The folders of unnamed screenshots, to choose which to name.
+    @State private var showingUnnamed: Bool
     @FocusState private var searchFocused: Bool
     static let visibleRows = 8
 
     init(library: ScreenshotLibrary, quickLook: @escaping (URL) -> Void, keys: SpotlightKeyRouter = SpotlightKeyRouter(),
-         selection: Int = 0, showingSettings: Bool = false) {
+         selection: Int = 0, showingSettings: Bool = false, showingUnnamed: Bool = false) {
         self.library = library
         self.quickLook = quickLook
         self.keys = keys
         _selection = State(initialValue: selection)
         _showingSettings = State(initialValue: showingSettings)
+        _showingUnnamed = State(initialValue: showingUnnamed)
+    }
+
+    private var currentItems: [SpotlightItem] {
+        if showingUnnamed, library.naming == nil, library.unnamedCount > 0 { return unnamedItems }
+        if !library.enabled { return setupItems }
+        return showingSettings ? settingsItems : resultItems
     }
 
     var body: some View {
-        let items = library.enabled ? (showingSettings ? settingsItems : resultItems) : setupItems
+        let items = currentItems
         VStack(spacing: Spot.gap) {
             bar
             SpotlightList {
@@ -95,25 +105,31 @@ struct ScreenshotsView: View {
         .spotlightMotion(items.map(\.id))
         .spotlightMotion(selection)
         .spotlightMotion(showingSettings)
+        .spotlightMotion(showingUnnamed)
+        .spotlightMotion(library.naming == nil)
         .onAppear {
             searchFocused = true
             keys.handler = { handle($0) }
         }
         .onChange(of: library.query) { selection = 0 }
         .onChange(of: showingSettings) { selection = 0 }
+        .onChange(of: showingUnnamed) { selection = showingUnnamed ? unnamedItems.count - 1 : 0 }
     }
 
     private func handle(_ key: SpotlightKey) -> Bool {
-        let items = library.enabled ? (showingSettings ? settingsItems : resultItems) : setupItems
+        let items = currentItems
         switch key {
         case .escape where showingSettings:
             showingSettings = false
+            return true
+        case .escape where showingUnnamed:
+            showingUnnamed = false
             return true
         case .command(","):
             if library.enabled { showingSettings.toggle() }
             return true
         case .command("y"):
-            guard !showingSettings, let entry = entry(at: selection) else { return false }
+            guard !showingSettings, !showingUnnamed, let entry = entry(at: selection) else { return false }
             quickLook(entry.url)
             return true
         default:
@@ -132,7 +148,16 @@ struct ScreenshotsView: View {
                 SpotlightField(placeholder: "Search screenshots", text: $library.query, focused: $searchFocused)
             } trailing: {
                 HStack(spacing: 16) {
-                    if let (done, total) = library.indexing {
+                    if let naming = library.naming {
+                        // Keeps going with the window closed; hovering the ring offers to stop.
+                        Text("Naming \(min(naming.done + 1, naming.total)) of \(naming.total)")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                        SpotlightRing(fraction: naming.total > 0 ? Double(naming.done) / Double(naming.total) : nil,
+                                      cancel: library.stopNaming)
+                    } else if let (done, total) = library.indexing {
                         SpotlightRing(fraction: total > 0 ? Double(done) / Double(total) : nil)
                     }
                     Button { showingSettings.toggle() } label: {
@@ -156,12 +181,50 @@ struct ScreenshotsView: View {
 
     private var setupItems: [SpotlightItem] {
         [SpotlightItem(id: "enable", symbol: "power", title: "Turn On Screenshots", detail: "everything stays on this Mac",
-                       action: library.enable)]
+                       action: library.enable)] + (unnamedItem.map { [$0] } ?? [])
     }
 
     private func entry(at index: Int) -> ScreenshotIndex.Entry? {
-        let offset = earlierItem == nil ? 0 : 1
-        return library.entries.indices.contains(index - offset) ? library.entries[index - offset] : nil
+        let items = currentItems
+        guard items.indices.contains(index) else { return nil }
+        return library.entries.first { $0.id == items[index].id }
+    }
+
+    // MARK: Unnamed screenshots elsewhere
+
+    /// One row offering to name the screenshots elsewhere that still have the name they were saved with.
+    private var unnamedItem: SpotlightItem? {
+        guard library.query.isEmpty, library.naming == nil, library.unnamedCount > 0 else { return nil }
+        let chosen = library.chosenFiles.count
+        let folders = library.unnamedFolders.count
+        return SpotlightItem(id: "unnamed", symbol: "character.textbox",
+                             title: "Name \(chosen > 0 ? chosen : library.unnamedCount) Screenshots",
+                             detail: folders == 1 ? "1 folder" : "\(folders) folders",
+                             action: { showingUnnamed = true })
+    }
+
+    /// Each folder with a check to include it, then the button.
+    private var unnamedItems: [SpotlightItem] {
+        let names = library.unnamedFolders.map(\.name)
+        var items = library.unnamedFolders.enumerated().map { index, folder in
+            let denied = library.needsAccess.contains(folder.id)
+            // Two folders with the same name show the folder they're in too.
+            let title = names.filter { $0 == folder.name }.count > 1
+                ? folder.url.deletingLastPathComponent().lastPathComponent + "/" + folder.name : folder.name
+            return SpotlightItem(id: "folder-\(folder.id)",
+                                 symbol: library.isChosen(folder) ? "checkmark.circle.fill" : "circle",
+                                 title: title, detail: denied ? "needs access" : "\(folder.count)",
+                                 section: index == 0 ? "Unnamed Screenshots" : nil,
+                                 action: denied ? nil : { library.toggle(folder) })
+        }
+        let chosen = library.chosenFiles.count
+        items.append(SpotlightItem(id: "name-run", symbol: "character.textbox",
+                                   title: chosen == 1 ? "Name 1 Screenshot" : "Name \(chosen) Screenshots", separatorAbove: true,
+                                   action: chosen == 0 ? nil : {
+                                       library.nameUnnamed()
+                                       showingUnnamed = false
+                                   }))
+        return items
     }
 
     private var earlierItem: SpotlightItem? {
@@ -172,7 +235,7 @@ struct ScreenshotsView: View {
     }
 
     private var resultItems: [SpotlightItem] {
-        var items = earlierItem.map { [$0] } ?? []
+        var items = (unnamedItem.map { [$0] } ?? []) + (earlierItem.map { [$0] } ?? [])
         items += library.entries.map { entry in
             SpotlightItem(id: entry.id, symbol: "photo",
                           icon: AnyView(Thumbnail(url: entry.url, size: CGSize(width: 96, height: 64))

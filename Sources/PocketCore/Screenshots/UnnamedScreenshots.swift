@@ -1,0 +1,268 @@
+import Foundation
+import IOKit.ps
+
+/// Screenshots anywhere in the home folder that still have the name they were saved with
+/// ("Screenshot 2026-11-20 at 09.14.02.png", "Screenshot_20231105-1234.jpg", "Screenshot (3).png"),
+/// grouped by folder, and naming them in place the way new screenshots are named.
+public enum UnnamedScreenshots {
+    // MARK: What counts
+
+    public static let imageExtensions = ScreenshotReading.imageExtensions
+
+    /// Android: "Screenshot_20231105-123456.png", "Screenshot_2023-11-05-12-34-56-123_com.app.jpg".
+    private static let android = try! NSRegularExpression(pattern: #"^Screenshot_\d{4}"#)
+    /// Windows: "Screenshot (3).png", and the Snipping Tool's "Screenshot 2024-01-02 123456.png".
+    private static let windows = try! NSRegularExpression(pattern: #"^Screenshot (\(\d+\)$|\d{4}-\d{2}-\d{2} \d{6})"#)
+    /// Linux (GNOME): "Screenshot from 2023-05-01 12-34-56.png".
+    private static let linux = try! NSRegularExpression(pattern: #"^Screenshot from \d{4}-\d{2}-\d{2}"#)
+    /// Games made with Unreal: "ScreenShot00012.png", "HighresScreenshot00003.png".
+    private static let unreal = try! NSRegularExpression(pattern: #"^(Highres)?Screen[Ss]hot\d{3,}$"#)
+    /// Pocket's stand-in for clipboard screenshots: "screenshot-14.02.33.png".
+    private static let pocket = try! NSRegularExpression(pattern: #"^screenshot-\d{2}\.\d{2}\.\d{2}(-\d+)?$"#)
+
+    /// Whether a picture's name is one a screenshot was given when it was saved: macOS's (in English,
+    /// Latvian or with a custom prefix), Android's, Windows', Linux's, Unreal's, or Pocket's own stand-in
+    /// for clipboard screenshots. `isScreenCapture` (macOS marks its screenshots) also covers macOS in other languages:
+    /// a marked file whose name carries the capture time.
+    public static func isUnnamed(_ name: String, isScreenCapture: Bool = false, customPrefix: String? = nil) -> Bool {
+        guard !name.hasPrefix("."), imageExtensions.contains((name as NSString).pathExtension.lowercased()) else { return false }
+        if ScreenshotNaming.isSystemName(name, customPrefix: customPrefix) { return true }
+        let stem = (name as NSString).deletingPathExtension
+        let range = NSRange(stem.startIndex..., in: stem)
+        if [android, windows, linux, unreal, pocket].contains(where: { $0.firstMatch(in: stem, range: range) != nil }) { return true }
+        return isScreenCapture && ScreenshotNaming.captureDate(fromName: name) != nil
+    }
+
+    /// Folders never looked in: the Library and Trash, anything hidden, apps and bundles, code and its
+    /// build and dependency folders, and the user's work projects.
+    static let skippedFolders: Set<String> = ["library", "node_modules", "deriveddata", "intermediate", "site-packages",
+                                              "pods", "carthage", "__pycache__", "venv", "bower_components", "vendor"]
+    static let skippedFragments = ["primum", "costpocket"]
+
+    public static func isExcluded(_ url: URL, home: URL) -> Bool {
+        let path = canonical(url)
+        let lowered = path.lowercased()
+        if skippedFragments.contains(where: lowered.contains) { return true }
+        let homePath = canonical(home)
+        guard path.hasPrefix(homePath + "/") else { return true }
+        let parts = path.dropFirst(homePath.count + 1).split(separator: "/").dropLast().map(String.init)
+        if let first = parts.first, first == "Library" || first == ".Trash" { return true }
+        return parts.contains { part in
+            let lower = part.lowercased()
+            return part.hasPrefix(".") || skippedFolders.contains(lower)
+                || [".app", ".bundle", ".framework", ".photoslibrary", ".xcodeproj", ".xcassets"].contains { lower.hasSuffix($0) }
+        }
+    }
+
+    /// The same spelling for the same place whether or not it exists yet (standardizing drops "/private"
+    /// only from paths that exist).
+    static func canonical(_ url: URL) -> String {
+        var path = (url.path as NSString).standardizingPath
+        for prefix in ["/private/var/", "/private/tmp/"] where path.hasPrefix(prefix) { path.removeFirst("/private".count) }
+        return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+    }
+
+    // MARK: Folders
+
+    public struct Folder: Identifiable, Equatable, Sendable {
+        public var id: String { url.path }
+        public var url: URL
+        public var files: [URL]
+        /// Chosen for naming unless it looks like a big archive or a phone backup.
+        public var checkedByDefault: Bool
+        public var count: Int { files.count }
+        public var name: String { url.lastPathComponent }
+    }
+
+    /// More than this many in one folder looks like an archive someone keeps as it is.
+    public static let largeFolder = 50
+
+    /// The screenshots grouped by folder, largest first.
+    public static func folders(_ files: [URL]) -> [Folder] {
+        Dictionary(grouping: files) { $0.deletingLastPathComponent().standardizedFileURL }
+            .map { folder, files in
+                let phone = folder.pathComponents.contains { $0.caseInsensitiveCompare("DCIM") == .orderedSame }
+                return Folder(url: folder, files: files.sorted { $0.lastPathComponent < $1.lastPathComponent },
+                              checkedByDefault: files.count <= largeFolder && !phone)
+            }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
+    }
+
+    /// Scans a folder tree on disk (tests, and when Spotlight has nothing). The app uses Spotlight instead.
+    public static func scan(_ root: URL, home: URL) -> [URL] {
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+                                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var found: [URL] = []
+        for case let url as URL in walker {
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                if isExcluded(url.appendingPathComponent("x"), home: home) { walker.skipDescendants() }
+                continue
+            }
+            if isUnnamed(url.lastPathComponent, isScreenCapture: ScreenshotFolder.hasScreenCaptureMarker(url)), !isExcluded(url, home: home) {
+                found.append(url)
+            }
+        }
+        return found
+    }
+
+    // MARK: Naming
+
+    public struct Progress: Equatable, Sendable {
+        public var done: Int
+        public var total: Int
+        public var renamed: Int
+        /// Folders macOS didn't let Pocket into (Documents or Downloads without permission).
+        public var needsAccess: Set<String>
+
+        public init(done: Int = 0, total: Int = 0, renamed: Int = 0, needsAccess: Set<String> = []) {
+            self.done = done
+            self.total = total
+            self.renamed = renamed
+            self.needsAccess = needsAccess
+        }
+    }
+
+    /// Reads (text), names ((file, text, captured) → naming) and pauses (true to wait) are passed in so tests
+    /// can run without the on-device model.
+    public typealias Reader = @Sendable (URL) throws -> [ScreenshotNaming.Line]
+    public typealias Namer = @Sendable (URL, [ScreenshotNaming.Line], Date) async -> ScreenshotReading.Naming
+
+    /// Names each file in place, one at a time, logging every rename so Restore Original Names undoes it.
+    /// Skips files that are only in iCloud or can't be read, and whole folders macOS won't let it into.
+    public static func name(_ files: [URL], log: RenameLog,
+                            reader: @escaping Reader = { try ScreenshotReading.recognizeText(at: $0) },
+                            namer: @escaping Namer,
+                            dateSuffix: @escaping @Sendable (Date) -> String? = { _ in nil },
+                            shouldPause: @escaping @Sendable () -> Bool = { UnnamedScreenshots.shouldPause() },
+                            progress: @escaping @Sendable (Progress) -> Void = { _ in }) async -> Progress {
+        var state = Progress(total: files.count)
+        progress(state)
+        for url in files {
+            if Task.isCancelled { break }
+            while shouldPause(), !Task.isCancelled { try? await Task.sleep(for: .seconds(30)) }
+            defer {
+                state.done += 1
+                progress(state)
+            }
+            let folder = url.deletingLastPathComponent()
+            if state.needsAccess.contains(folder.path) { continue }
+            switch access(url) {
+            case .skip:
+                continue
+            case .denied:
+                state.needsAccess.insert(folder.path)
+                continue
+            case .ok:
+                break
+            }
+            let captured = ScreenshotNaming.captureDate(fromName: url.lastPathComponent) ?? ScreenshotFolder.creationDate(url) ?? Date()
+            let lines = (try? reader(url)) ?? []
+            let naming = await namer(url, lines, captured)
+            // A date alone isn't a better name than the one it has.
+            guard naming.source != .date else { continue }
+            do {
+                if try ScreenshotRenamer.rename(url, to: naming.name, in: folder, dateSuffix: dateSuffix(captured), log: log) != nil {
+                    state.renamed += 1
+                }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(error.code) {
+                state.needsAccess.insert(folder.path)
+            } catch {}
+            // Let the Mac breathe between files.
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return state
+    }
+
+    enum Access { case ok, skip, denied }
+
+    /// Whether a file can be named here: present on this Mac (not just in iCloud) and readable.
+    static func access(_ url: URL) -> Access {
+        if url.pathExtension == "icloud" { return .skip }
+        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey])
+        if values?.isUbiquitousItem == true, values?.ubiquitousItemDownloadingStatus != .current { return .skip }
+        let folder = url.deletingLastPathComponent().path
+        if !FileManager.default.isReadableFile(atPath: folder) || !FileManager.default.isWritableFile(atPath: folder) { return .denied }
+        guard let handle = FileHandle(forReadingAtPath: url.path) else {
+            return errno == EPERM || errno == EACCES ? .denied : .skip
+        }
+        try? handle.close()
+        return .ok
+    }
+
+    /// Wait while on battery below 20%, or while the Mac is hot.
+    public static func shouldPause() -> Bool {
+        let thermal = ProcessInfo.processInfo.thermalState
+        if thermal == .serious || thermal == .critical { return true }
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
+        for source in list {
+            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else { continue }
+            let onBattery = description[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue
+            let capacity = description[kIOPSCurrentCapacityKey] as? Int ?? 100
+            let maximum = max(1, description[kIOPSMaxCapacityKey] as? Int ?? 100)
+            if onBattery, capacity * 100 / maximum < 20 { return true }
+        }
+        return false
+    }
+}
+
+// MARK: - Finding them with Spotlight
+
+/// Keeps the list of unnamed screenshots in the home folder up to date with a live Spotlight query.
+/// Reads only Spotlight's metadata, never the files.
+@MainActor
+public final class UnnamedScreenshotFinder {
+    public private(set) var files: [URL] = []
+    public var changed: ([URL]) -> Void = { _ in }
+    private var query: NSMetadataQuery?
+    private let home: URL
+
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.home = home
+    }
+
+    public var isRunning: Bool { query != nil }
+
+    public func start() {
+        guard query == nil else { return }
+        let query = NSMetadataQuery()
+        query.searchScopes = [home]
+        let names = ["Screenshot*", "Screen Shot*", "Ekrānuzņēmums*", "screenshot-*"]
+            .map { NSPredicate(format: "%K LIKE[c] %@", NSMetadataItemFSNameKey, $0) }
+        let capture = NSPredicate(format: "kMDItemIsScreenCapture == 1")
+        query.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: [capture] + names)
+        let center = NotificationCenter.default
+        for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
+            center.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.collect() }
+            }
+        }
+        self.query = query
+        query.start()
+    }
+
+    public func stop() {
+        query?.stop()
+        query = nil
+    }
+
+    private func collect() {
+        guard let query else { return }
+        query.disableUpdates()
+        defer { query.enableUpdates() }
+        var found: [URL] = []
+        for index in 0..<query.resultCount {
+            guard let item = query.result(at: index) as? NSMetadataItem,
+                  let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else { continue }
+            let url = URL(fileURLWithPath: path)
+            let capture = (item.value(forAttribute: "kMDItemIsScreenCapture") as? NSNumber)?.boolValue ?? false
+            if UnnamedScreenshots.isUnnamed(url.lastPathComponent, isScreenCapture: capture),
+               !UnnamedScreenshots.isExcluded(url, home: home) {
+                found.append(url)
+            }
+        }
+        files = found
+        changed(found)
+    }
+}

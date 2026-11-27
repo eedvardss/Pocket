@@ -41,6 +41,16 @@ final class ScreenshotLibrary: ObservableObject {
     @Published private(set) var unindexedCount = 0
     @Published private(set) var renameCount = 0
     @Published private(set) var errorMessage: String?
+    /// Screenshots elsewhere in the home folder that still have the name they were saved with, by folder.
+    @Published private(set) var unnamedFolders: [UnnamedScreenshots.Folder] = []
+    /// Folders chosen or left out by hand (otherwise each folder's default applies).
+    @Published private(set) var folderChoices: [String: Bool] = [:]
+    /// While naming them: how far it got.
+    @Published private(set) var naming: UnnamedScreenshots.Progress?
+    /// Folders macOS didn't let Pocket into.
+    @Published private(set) var needsAccess: Set<String> = []
+    private var unnamedFinder: UnnamedScreenshotFinder?
+    private var namingTask: Task<Void, Never>?
 
     private(set) var service: ScreenshotService?
     private var folderTimer: Timer?
@@ -89,6 +99,65 @@ final class ScreenshotLibrary: ObservableObject {
         let settings = settings
         Task { await service?.update(settings) }
     }
+
+    // MARK: Unnamed screenshots elsewhere
+
+    /// Starts looking (Spotlight's metadata only, kept up to date) the first time the window opens.
+    func findUnnamed() {
+        guard unnamedFinder == nil else { return }
+        let finder = UnnamedScreenshotFinder()
+        finder.changed = { [weak self] files in self?.unnamedFolders = UnnamedScreenshots.folders(files) }
+        unnamedFinder = finder
+        finder.start()
+    }
+
+    func isChosen(_ folder: UnnamedScreenshots.Folder) -> Bool {
+        !needsAccess.contains(folder.id) && (folderChoices[folder.id] ?? folder.checkedByDefault)
+    }
+
+    func toggle(_ folder: UnnamedScreenshots.Folder) {
+        folderChoices[folder.id] = !isChosen(folder)
+    }
+
+    var unnamedCount: Int { unnamedFolders.reduce(0) { $0 + $1.count } }
+    var chosenFiles: [URL] { unnamedFolders.filter(isChosen).flatMap(\.files) }
+
+    /// Names the chosen screenshots in place, one at a time in the background, logging each rename so
+    /// Restore Original Names undoes them. Keeps going when the window closes.
+    func nameUnnamed() {
+        let files = chosenFiles
+        guard namingTask == nil, !files.isEmpty else { return }
+        let log = log, useModel = useModel, dateInName = dateInName
+        naming = UnnamedScreenshots.Progress(total: files.count)
+        namingTask = Task.detached(priority: .background) { [weak self] in
+            let result = await UnnamedScreenshots.name(files, log: log, namer: { url, lines, captured in
+                let image = useModel ? (try? ScreenshotReading.cgImage(at: url)) ?? nil : nil
+                return await ScreenshotReading.name(for: lines, image: image, captured: captured, useModel: useModel)
+            }, dateSuffix: { dateInName ? ScreenshotNaming.dateSuffix($0) : nil }, progress: { progress in
+                Task { @MainActor in self?.naming = progress }
+            })
+            await MainActor.run {
+                guard let self else { return }
+                self.needsAccess.formUnion(result.needsAccess)
+                self.naming = nil
+                self.namingTask = nil
+                self.renameCount = self.log.records().count
+            }
+        }
+    }
+
+    func stopNaming() {
+        namingTask?.cancel()
+    }
+
+    #if DEBUG
+    /// Shows unnamed screenshots and naming progress without looking or naming (tests and design renders).
+    func previewUnnamed(_ folders: [UnnamedScreenshots.Folder], naming: UnnamedScreenshots.Progress? = nil, needsAccess: Set<String> = []) {
+        unnamedFolders = folders
+        self.naming = naming
+        self.needsAccess = needsAccess
+    }
+    #endif
 
     // MARK: Starting and stopping
 
