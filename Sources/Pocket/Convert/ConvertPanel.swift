@@ -33,52 +33,42 @@ final class ConvertModel: ObservableObject {
         }
     }
 
-    /// What a file can sensibly become, most wanted first, by what kind of file it is.
-    static func common(for file: URL) -> [String] {
-        let type = UTType(filenameExtension: file.pathExtension.lowercased())
-        if type?.conforms(to: .movie) == true || NativeConverter.videoExtensions.contains(file.pathExtension.lowercased()) {
-            return ["mp4", "mov", "gif", "mp3"]
-        }
-        if type?.conforms(to: .audio) == true || NativeConverter.audioExtensions.contains(file.pathExtension.lowercased()) {
-            return ["mp3", "m4a", "wav", "flac"]
-        }
-        if type?.conforms(to: .pdf) == true { return ["png", "jpg", "txt"] }
-        if type?.conforms(to: .image) == true { return ["png", "jpg", "heic", "pdf"] }
-        if type?.conforms(to: .text) == true || type?.conforms(to: .compositeContent) == true { return ["pdf", "txt", "html", "docx"] }
-        return []
-    }
+    /// For documents, which only the web converter handles: the usual targets, if it knows them.
+    static let documentTargets = ["pdf", "txt", "html", "docx"]
 
-    /// The formats a file can turn into at all: a video into video, sound or GIF; sound into sound; an
-    /// image into images or PDF. Anything else may become anything the converter knows.
-    static func compatible(with file: URL, among formats: [String]) -> [String] {
-        let ext = file.pathExtension.lowercased()
-        let type = UTType(filenameExtension: ext)
-        let video = NativeConverter.videoExtensions, audio = NativeConverter.audioExtensions
-        let images: Set<String> = ["png", "jpg", "jpeg", "heic", "avif", "tiff", "gif", "bmp", "ico", "webp", "pdf"]
-        if type?.conforms(to: .movie) == true || video.contains(ext) {
-            return formats.filter { video.contains($0) || audio.contains($0) || $0 == "gif" }
-        }
-        if type?.conforms(to: .audio) == true || audio.contains(ext) { return formats.filter { audio.contains($0) } }
-        if type?.conforms(to: .image) == true { return formats.filter { images.contains($0) } }
-        return formats
-    }
-
-    /// The formats to offer for what's typed: before typing, what suits the file; then the formats that
-    /// start with what's typed, then those that contain it, the ones that suit the file first. Something
-    /// typed that matches nothing is still offered, as the converter may know it.
+    /// Everything the file can become, most useful first: every format the native converter really
+    /// produces from this kind of file (see NativeConverter.targets). Typing filters them: the formats
+    /// that start with what's typed, then those that contain it. Only for kinds of file the native
+    /// converter doesn't know is something typed offered as it is, as the web converter may know it.
     var suggestions: [String] {
         guard let file, !busy else { return [] }
         let typed = format.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         let source = file.pathExtension.lowercased()
-        let available = formats.filter { $0 != source }
-        let suited = Self.common(for: file).filter { available.contains($0) && $0 != source }
-        guard !typed.isEmpty else { return suited }
-        let compatible = Self.compatible(with: file, among: available)
-        let ranked = suited + compatible.filter { !suited.contains($0) }
-        let starts = ranked.filter { $0.hasPrefix(typed) }
-        let contains = ranked.filter { !$0.hasPrefix(typed) && $0.contains(typed) }
-        let matches = Array((starts + contains).prefix(5))
-        return matches.isEmpty ? [typed] : matches
+        let native = NativeConverter.targets(forExtension: source)
+        let all = native.isEmpty ? formats.filter { $0 != source } : native
+        guard !typed.isEmpty else {
+            return native.isEmpty ? Self.documentTargets.filter { all.contains($0) } : native
+        }
+        let starts = all.filter { $0.hasPrefix(typed) }
+        let contains = all.filter { !$0.hasPrefix(typed) && $0.contains(typed) }
+        let matches = starts + contains
+        return matches.isEmpty && native.isEmpty ? [typed] : matches
+    }
+
+    /// The rows: formats, with sound-only formats under their own heading after a video's.
+    var items: [SpotlightItem] {
+        let suggestions = suggestions
+        // Only a video offers both video and sound formats.
+        let targets = file.map { NativeConverter.targets(forExtension: $0.pathExtension) } ?? []
+        let isVideo = targets.contains { NativeConverter.audioExtensions.contains($0) } && targets.contains("mkv")
+        // The heading is for the whole list; a filtered one is short enough without it.
+        let typing = !format.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let firstAudio = isVideo && !typing ? suggestions.firstIndex { NativeConverter.audioExtensions.contains($0) } : nil
+        return suggestions.enumerated().map { index, format in
+            SpotlightItem(id: format, symbol: Self.symbol(for: format), title: format.uppercased(),
+                          section: index == firstAudio && index > 0 ? "Audio" : nil,
+                          action: { [weak self] in self?.convert(to: format) })
+        }
     }
 
     static func symbol(for format: String) -> String {
@@ -89,24 +79,18 @@ final class ConvertModel: ObservableObject {
     }
 
     func handle(_ key: SpotlightKey) -> Bool {
-        let all = suggestions
-        switch key {
-        case .up, .down:
-            guard !all.isEmpty else { return false }
-            selection = min(all.count - 1, max(0, selection + (key == .down ? 1 : -1)))
-        case .enter:
-            if file == nil { choose(); return true }
-            guard all.indices.contains(selection) else { return false }
-            convert(to: all[selection])
-        case .command("o"):
+        if key == .enter, file == nil {
             choose()
-        case .command(let character):
-            guard let number = Int(character), all.indices.contains(number - 1) else { return false }
-            convert(to: all[number - 1])
-        case .escape:
-            return false
+            return true
         }
-        return true
+        if key == .command("o") {
+            choose()
+            return true
+        }
+        var selected = selection
+        let used = items.handle(key, selection: &selected)
+        selection = selected
+        return used
     }
 
     func choose() {
@@ -205,12 +189,7 @@ struct ConvertView: View {
             }
             if !model.suggestions.isEmpty, !model.busy {
                 SpotlightList {
-                    ForEach(Array(model.suggestions.enumerated()), id: \.element) { index, format in
-                        SpotlightRow(symbol: ConvertModel.symbol(for: format), title: format.uppercased(),
-                                     hint: spotlightHint(index, selected: model.selection), selected: index == model.selection,
-                                     action: { model.convert(to: format) }, hover: { model.selection = index })
-                            .spotlightTransition(.row)
-                    }
+                    SpotlightScrollingItems(items: model.items, selection: $model.selection)
                 }
                 .spotlightTransition(.panel)
             }

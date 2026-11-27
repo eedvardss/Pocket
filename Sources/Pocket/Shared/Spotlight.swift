@@ -858,6 +858,34 @@ extension Array where Element == SpotlightItem {
     }
 }
 
+/// A panel's rows, scrolling once there are more than `visibleRows`: the next row peeks out below, and
+/// the selection is kept in view. Offscreen renders show the first rows (scroll views can't be drawn there).
+struct SpotlightScrollingItems: View {
+    var items: [SpotlightItem]
+    @Binding var selection: Int
+    var visibleRows = 6
+    @Environment(\.spotlightMockBackdrop) private var mock
+
+    var body: some View {
+        if items.count > visibleRows {
+            if mock != nil {
+                SpotlightItems(items: Array(items.prefix(visibleRows)), selection: $selection)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) { SpotlightItems(items: items, selection: $selection) }
+                    }
+                    .scrollIndicators(.automatic)
+                    .frame(height: (CGFloat(visibleRows) + 0.5) * Spot.rowHeight)
+                    .onChange(of: selection) { withAnimation(.smooth(duration: 0.25)) { proxy.scrollTo(selection) } }
+                }
+            }
+        } else {
+            SpotlightItems(items: items, selection: $selection)
+        }
+    }
+}
+
 /// The rows of a panel, with section titles, hover selection and key hints.
 struct SpotlightItems: View {
     var items: [SpotlightItem]

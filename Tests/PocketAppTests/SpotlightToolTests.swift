@@ -88,28 +88,44 @@ final class SpotlightToolTests: XCTestCase {
     func testConvertSuggestsFormats() {
         let model = ConvertModel()
         XCTAssertTrue(model.suggestions.isEmpty, "nothing to offer before a file is chosen")
+        // A video: every video format it can become, then its sound in every audio format, under "Audio".
+        model.file = URL(fileURLWithPath: "/tmp/Holiday clip.mp4")
+        XCTAssertEqual(model.suggestions, ["mov", "m4v", "mkv", "webm", "gif", "avi", "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus"])
+        XCTAssertEqual(model.items.first { $0.section != nil }?.id, "mp3")
+        XCTAssertEqual(model.items.compactMap(\.section), ["Audio"])
         model.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
-        XCTAssertEqual(model.suggestions, ["mp4", "gif", "mp3"], "a video becomes video, a GIF or sound; not itself")
+        XCTAssertEqual(Array(model.suggestions.prefix(3)), ["mp4", "m4v", "mkv"], "most useful first, never itself")
         model.format = "m"
-        XCTAssertEqual(Array(model.suggestions.prefix(2)), ["mp4", "mp3"], "what suits a video comes first")
+        XCTAssertEqual(model.suggestions.first, "mp4")
         XCTAssertTrue(model.suggestions.allSatisfy { $0.contains("m") })
+        XCTAssertTrue(model.items.allSatisfy { $0.section == nil }, "no heading while typing")
         model.format = "g"
         XCTAssertEqual(model.suggestions.first, "gif")
         XCTAssertFalse(model.suggestions.contains("jpg"), "typing searches only what a video can become")
         XCTAssertFalse(model.suggestions.contains("png"))
-        model.format = ""
-        model.file = URL(fileURLWithPath: "/tmp/photo.heic")
-        XCTAssertEqual(model.suggestions, ["png", "jpg", "pdf"])
-        model.file = URL(fileURLWithPath: "/tmp/voice memo.m4a")
-        XCTAssertEqual(model.suggestions.first, "mp3")
-        model.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
         model.format = ".GIF"
         XCTAssertEqual(model.suggestions.first, "gif")
         model.format = "xyz"
-        XCTAssertEqual(model.suggestions, ["xyz"], "an unknown format is still offered: the converter may know it")
+        XCTAssertEqual(model.suggestions, [], "nothing a video can't become")
+        model.format = ""
+        model.file = URL(fileURLWithPath: "/tmp/photo.heic")
+        XCTAssertEqual(model.suggestions, ["png", "jpg", "pdf", "tiff", "avif", "gif", "bmp", "ico"])
+        model.file = URL(fileURLWithPath: "/tmp/voice memo.m4a")
+        XCTAssertEqual(model.suggestions, ["mp3", "wav", "flac", "aac", "ogg", "opus"])
         model.file = URL(fileURLWithPath: "/tmp/photo.png")
         model.format = "pn"
         XCTAssertFalse(model.suggestions.contains("png"), "not the format it already is")
+        // Only the web converter knows documents: there, something typed is offered as it is.
+        model.file = URL(fileURLWithPath: "/tmp/notes.docx")
+        model.format = "xyz"
+        XCTAssertEqual(model.suggestions, ["xyz"])
+        // Everything offered for media and pictures is something the native converter really produces
+        // (each pair is converted for real in ConversionMatrixTests).
+        for ext in ["mp4", "mov", "m4v", "mkv", "webm", "avi", "gif", "mp3", "wav", "png", "jpg", "heic", "pdf"] {
+            model.file = URL(fileURLWithPath: "/tmp/x.\(ext)")
+            model.format = ""
+            XCTAssertEqual(model.suggestions, NativeConverter.targets(forExtension: ext), ext)
+        }
     }
 
     // MARK: Speed Test
@@ -138,6 +154,14 @@ final class SpotlightToolTests: XCTestCase {
         for (name, view) in views {
             XCTAssertEqual(SpotlightRendering.size(view).width, Spot.width, accuracy: 0.5, name)
         }
+        // Switching Clean Copied Text or moving the selection never changes the menu's size or layout.
+        let menuModel = launcher()
+        let off = SpotlightRendering.size(LauncherView(model: menuModel))
+        menuModel.cleanTextOn = true
+        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: menuModel)), off)
+        menuModel.selection = 9
+        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: menuModel)), off)
+        XCTAssertEqual(menuModel.items.count, 11)
         // The menu is menu-sized: as wide as its longest row needs, about 26pt a row.
         let menu = SpotlightRendering.size(LauncherView(model: launcher()))
         XCTAssertGreaterThanOrEqual(menu.width, MenuMetrics.minimumWidth)
@@ -157,10 +181,10 @@ final class SpotlightToolTests: XCTestCase {
 
         let empty = ConvertModel()
         let chosen = ConvertModel()
-        chosen.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
+        chosen.file = URL(fileURLWithPath: "/tmp/Holiday clip.mp4")
         let typed = ConvertModel()
         typed.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
-        typed.format = "g"
+        typed.format = "w"
         try SpotlightRendering.renderTool("Convert", states: [
             ("1 choose a file", false, AnyView(ConvertView(model: empty))),
             ("2 file chosen", true, AnyView(ConvertView(model: chosen))),

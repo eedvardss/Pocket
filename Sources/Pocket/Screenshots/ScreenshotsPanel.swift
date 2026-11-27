@@ -88,19 +88,7 @@ struct ScreenshotsView: View {
         VStack(spacing: Spot.gap) {
             bar
             SpotlightList {
-                if items.count > Self.visibleRows {
-                    // Scrolls only when there's more than fits, keeping the selected row in view.
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(spacing: 0) { SpotlightItems(items: items, selection: $selection) }
-                        }
-                        .scrollIndicators(.never)
-                        .frame(height: CGFloat(Self.visibleRows) * Spot.rowHeight + Spot.rowHeight / 2)
-                        .onChange(of: selection) { proxy.scrollTo(selection) }
-                    }
-                } else {
-                    SpotlightItems(items: items, selection: $selection)
-                }
+                SpotlightScrollingItems(items: items, selection: $selection, visibleRows: Self.visibleRows)
             }
         }
         // Search results and settings slide in and out; the selection glides.

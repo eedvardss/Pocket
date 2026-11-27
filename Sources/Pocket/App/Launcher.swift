@@ -63,6 +63,8 @@ enum MenuMetrics {
     static let rowPadding: CGFloat = 8
     static let cornerRadius: CGFloat = 11
     static let selectionRadius: CGFloat = 6
+    /// The trailing column, wide enough for ⌘9, ⌘Q, ↩, On and Off, so the menu never changes width.
+    static let hintColumn: CGFloat = 30
 }
 
 struct LauncherView: View {
@@ -87,10 +89,20 @@ struct LauncherView: View {
         .spotlightMotion(model.selection)
     }
 
+    /// What the trailing column shows. A switch shows its state there, on or off, so nothing moves when
+    /// it's switched; other rows show ↩ when selected, else their shortcut.
+    private func trailing(_ item: LauncherModel.Item, index: Int, selected: Bool) -> String {
+        if item.title == "Clean Copied Text" {
+            return model.cleanTextOn ? "On" : "Off"
+        }
+        if selected { return "↩" }
+        if let hint = item.hint { return hint }
+        if index < 9 { return "⌘" + String(index + 1) }
+        return ""
+    }
+
     private func row(_ item: LauncherModel.Item, _ index: Int) -> some View {
-        let on = item.title == "Clean Copied Text" ? model.cleanTextOn : item.title == "Lyrics" ? model.lyricsOn : false
         let selected = index == model.selection
-        let hint = selected ? "↩" : item.hint ?? (index < 9 ? "⌘\(index + 1)" : nil)
         return HStack(spacing: 0) {
             Image(systemName: item.symbol)
                 .font(.system(size: MenuMetrics.symbol))
@@ -99,19 +111,12 @@ struct LauncherView: View {
             Text(item.title)
                 .font(.system(size: MenuMetrics.font))
                 .lineLimit(1)
-            if on {
-                Text("On")
-                    .font(.system(size: MenuMetrics.font))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 6)
-            }
             Spacer(minLength: 24)
-            if let hint {
-                Text(hint)
-                    .font(.system(size: MenuMetrics.font))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
+            Text(trailing(item, index: index, selected: selected))
+                .font(.system(size: MenuMetrics.font))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(width: MenuMetrics.hintColumn, alignment: .trailing)
         }
         .padding(.horizontal, MenuMetrics.rowPadding)
         .frame(height: MenuMetrics.rowHeight)
