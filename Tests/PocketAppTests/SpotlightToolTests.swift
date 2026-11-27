@@ -138,7 +138,11 @@ final class SpotlightToolTests: XCTestCase {
         for (name, view) in views {
             XCTAssertEqual(SpotlightRendering.size(view).width, Spot.width, accuracy: 0.5, name)
         }
-        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: launcher())).width, LauncherView.width, accuracy: 0.5)
+        // The menu is menu-sized: as wide as its longest row needs, about 26pt a row.
+        let menu = SpotlightRendering.size(LauncherView(model: launcher()))
+        XCTAssertGreaterThanOrEqual(menu.width, MenuMetrics.minimumWidth)
+        XCTAssertLessThanOrEqual(menu.width, 240)
+        XCTAssertEqual(menu.height, 11 * MenuMetrics.rowHeight + 9 + 2 * MenuMetrics.inset, accuracy: 0.5)
     }
 
     // MARK: Renders
@@ -149,7 +153,7 @@ final class SpotlightToolTests: XCTestCase {
         let launcher = launcher()
         launcher.cleanTextOn = true
         try SpotlightRendering.renderTool("Menu bar", states: [("1 menu", true, AnyView(LauncherView(model: launcher)))],
-                                          canvas: CGSize(width: 960, height: 760), top: 20)
+                                          canvas: CGSize(width: 960, height: 520), top: 20)
 
         let empty = ConvertModel()
         let chosen = ConvertModel()

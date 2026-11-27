@@ -1,8 +1,8 @@
 import Cocoa
 import SwiftUI
 
-/// What clicking Pocket's menu bar icon shows: every tool as a Spotlight row, numbered ⌘1…, in a glass
-/// panel hanging from the icon.
+/// What clicking Pocket's menu bar icon shows: every tool as a row, numbered ⌘1…, in a small glass menu
+/// hanging from the icon.
 @MainActor
 final class LauncherModel: ObservableObject {
     struct Item: Identifiable {
@@ -50,22 +50,80 @@ final class LauncherModel: ObservableObject {
     }
 }
 
+/// A menu's measurements, close to a native macOS menu: the launcher is a dropdown, not a Spotlight panel.
+enum MenuMetrics {
+    static let minimumWidth: CGFloat = 220
+    static let rowHeight: CGFloat = 26
+    static let font: CGFloat = 13
+    static let symbol: CGFloat = 14
+    static let symbolColumn: CGFloat = 18
+    /// Between the glass edge and a row's selection.
+    static let inset: CGFloat = 6
+    /// Inside the selection, before the symbol and after the hint.
+    static let rowPadding: CGFloat = 8
+    static let cornerRadius: CGFloat = 11
+    static let selectionRadius: CGFloat = 6
+}
+
 struct LauncherView: View {
     @ObservedObject var model: LauncherModel
-    static let width: CGFloat = 340
 
     var body: some View {
-        SpotlightList(width: Self.width) {
+        VStack(spacing: 0) {
             ForEach(Array(model.tools.enumerated()), id: \.element.id) { index, item in row(item, index) }
-            SpotlightSeparator()
+            Rectangle()
+                .fill(.primary.opacity(0.12))
+                .frame(height: 1)
+                .padding(.horizontal, MenuMetrics.rowPadding)
+                .padding(.vertical, 4)
             ForEach(Array(model.switches.enumerated()), id: \.element.id) { offset, item in row(item, model.tools.count + offset) }
         }
+        .padding(MenuMetrics.inset)
+        // As wide as the longest label and its shortcut need, never narrower than a menu.
+        .frame(minWidth: MenuMetrics.minimumWidth)
+        .fixedSize()
+        .spotlightSurface(cornerRadius: MenuMetrics.cornerRadius, depth: .tight)
     }
 
     private func row(_ item: LauncherModel.Item, _ index: Int) -> some View {
         let on = item.title == "Clean Copied Text" ? model.cleanTextOn : item.title == "Lyrics" ? model.lyricsOn : false
-        return SpotlightRow(symbol: item.symbol, title: item.title, detail: on ? "On" : nil, hint: index == model.selection ? "↩" : item.hint ?? (index < 9 ? "⌘\(index + 1)" : nil),
-                            selected: index == model.selection, action: item.action, hover: { model.selection = index })
+        let selected = index == model.selection
+        let hint = selected ? "↩" : item.hint ?? (index < 9 ? "⌘\(index + 1)" : nil)
+        return HStack(spacing: 0) {
+            Image(systemName: item.symbol)
+                .font(.system(size: MenuMetrics.symbol))
+                .frame(width: MenuMetrics.symbolColumn)
+                .padding(.trailing, 8)
+            Text(item.title)
+                .font(.system(size: MenuMetrics.font))
+                .lineLimit(1)
+            if on {
+                Text("On")
+                    .font(.system(size: MenuMetrics.font))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 6)
+            }
+            Spacer(minLength: 24)
+            if let hint {
+                Text(hint)
+                    .font(.system(size: MenuMetrics.font))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, MenuMetrics.rowPadding)
+        .frame(height: MenuMetrics.rowHeight)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: MenuMetrics.selectionRadius, style: .continuous).fill(.primary.opacity(0.14))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: item.action)
+        .onHover { if $0 { model.selection = index } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { item.action() }
     }
 }
 
@@ -87,7 +145,7 @@ final class LauncherPanel: SpotlightPanel {
         }
         let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let size = window.frame.size
-        let glassWidth = LauncherView.width
+        let glassWidth = size.width - Spot.shadowInsets.leading - Spot.shadowInsets.trailing
         var glassX = icon.midX - glassWidth / 2
         glassX = min(max(glassX, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - glassWidth - 8)
         let glassTop = icon.minY - 6
