@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import NaturalLanguage
 
 /// Turns what a screenshot says into a short, readable file name such as
 /// `xcode-no-such-module-alamofire-error`. Pure functions, no I/O.
@@ -66,7 +67,8 @@ public enum ScreenshotNaming {
     /// Filler words that make a name vague ("invoice-details", "npm-error-message").
     public static let vagueWords: Set<String> = [
         "details", "detail", "message", "messages", "info", "information", "title", "question", "comments", "content",
-        "screenshot", "screen", "image", "text", "page", "view", "window", "data", "item", "items", "stuff", "thing",
+        "screenshot", "screen", "image", "picture", "photo", "text", "page", "view", "window", "data", "item", "items",
+        "stuff", "thing",
     ]
 
     /// Whether every word of four or more letters in `name` shares its first four letters with a word in `text`.
@@ -76,6 +78,83 @@ public enum ScreenshotNaming {
         return name.split(separator: "-").allSatisfy { word in
             word.count < 4 || stems.contains(String(word.prefix(4)))
         }
+    }
+
+    /// For a name from the model: every word must come from the recognised text or from the model's own
+    /// caption of the picture (first four letters, so "icon" matches "icons"). Words with digits must appear
+    /// in the recognised text, and personal names are refused unless the text shows them.
+    public static func isGrounded(_ name: String, text: String, caption: String) -> Bool {
+        let textWords = slug(text, maximumWords: 5000, maximumLength: 200_000)?.split(separator: "-").map(String.init) ?? []
+        let captionWords = slug(caption, maximumWords: 500, maximumLength: 20_000)?.split(separator: "-").map(String.init) ?? []
+        let textSet = Set(textWords)
+        let stems = Set((textWords + captionWords).filter { $0.count >= 4 }.map { String($0.prefix(4)) })
+        let people = personalNames(in: caption).subtracting(textSet)
+        return name.split(separator: "-").map(String.init).allSatisfy { word in
+            if word.contains(where: \.isNumber) { return textSet.contains(word) }
+            if people.contains(word) { return false }
+            return word.count < 4 || stems.contains(String(word.prefix(4)))
+        }
+    }
+
+    /// Lowercased, folded words NaturalLanguage tags as people's names.
+    static func personalNames(in text: String) -> Set<String> {
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = text
+        var names = Set<String>()
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType,
+                             options: [.omitWhitespace, .omitPunctuation, .joinNames]) { tag, range in
+            if tag == .personalName, let words = slug(String(text[range]), maximumWords: 10, maximumLength: 200) {
+                words.split(separator: "-").forEach { names.insert(String($0)) }
+            }
+            return true
+        }
+        return names
+    }
+
+    /// The model's caption with private identifiers taken out: email addresses, links, phone or account
+    /// numbers (runs of four or more digits) and people's names, unless the recognised text shows them.
+    public static func cleanCaption(_ caption: String, text: String) -> String {
+        var cleaned = caption.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        cleaned = cleaned.replacingOccurrences(of: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, with: "", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+        let digitRuns = try! NSRegularExpression(pattern: #"\+?\d[\d \-]{3,}\d"#)
+        for match in digitRuns.matches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned)).reversed() {
+            guard let range = Range(match.range, in: cleaned) else { continue }
+            if !text.contains(cleaned[range]) { cleaned.replaceSubrange(range, with: "") }
+        }
+        let textWords = Set(slug(text, maximumWords: 5000, maximumLength: 200_000)?.split(separator: "-").map(String.init) ?? [])
+        let people = personalNames(in: cleaned).subtracting(textWords)
+        if !people.isEmpty {
+            cleaned = cleaned.split(separator: " ").filter { word in
+                guard let folded = slug(String(word)) else { return true }
+                return !folded.split(separator: "-").contains { people.contains(String($0)) }
+            }.joined(separator: " ")
+        }
+        cleaned = cleaned.replacingOccurrences(of: #"\s+([.,;:])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return String(cleaned.prefix(300))
+    }
+
+    /// A name from the caption's meaningful words: "A red circle on a blue background." → "red-circle-blue-background".
+    public static func captionName(_ caption: String) -> String? {
+        var words = contentWords(caption).filter { !vagueWords.contains($0) && !["shows", "showing", "displays", "displayed", "visible"].contains($0) }
+        // Four words read as a name; a longer caption gets cut, so drop a dangling count or adjective.
+        words = Array(words.prefix(4))
+        let dangling: Set<String> = ["no", "one", "two", "three", "four", "five", "six", "several", "many", "various", "different", "multiple"]
+        while let last = words.last, words.count > 2, dangling.contains(last) { words.removeLast() }
+        let name = slug(words.joined(separator: " "))
+        return isGoodName(name) && !(name ?? "").contains(where: \.isNumber) ? name : nil
+    }
+
+    /// "Figma" at 16:37 on 27 November → "figma-2026-11-27-16-37".
+    public static func appName(_ app: String, date: Date, timeZone: TimeZone = .current) -> String? {
+        guard let appSlug = slug(app, maximumWords: 3, maximumLength: 30) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd-HH-mm"
+        return "\(appSlug)-\(formatter.string(from: date))"
     }
 
     /// Whether a name is specific enough: no more than one vague word.

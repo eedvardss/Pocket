@@ -74,6 +74,10 @@ final class ScreenshotsWindowTests: XCTestCase {
         try await render(ScreenshotsView(library: library, quickLook: { _ in }, selection: library.entries.first?.id), "grid")
         try await render(ScreenshotsView(library: library, quickLook: { _ in }, layout: .list), "list")
         try await render(ScreenshotsSettings(library: library).frame(width: 380), "settings", size: CGSize(width: 380, height: 520))
+        var pictured = try XCTUnwrap(library.entries.first)
+        pictured.caption = "A red circle on a blue background."
+        pictured.nameSource = "model"
+        try await render(ScreenshotDetail(entry: pictured, library: library, quickLook: { _ in }), "detail", size: CGSize(width: 860, height: 110))
 
         // Pausing stops new screenshots from being read.
         library.setPaused(true)

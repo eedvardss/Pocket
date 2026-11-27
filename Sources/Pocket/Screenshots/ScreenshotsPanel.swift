@@ -87,6 +87,11 @@ struct ScreenshotsView: View {
                 Divider().opacity(0.6)
                 if let banner = banner { banner }
                 content
+                if let entry = selected {
+                    Divider().opacity(0.6)
+                    ScreenshotDetail(entry: entry, library: library, quickLook: quickLook)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             } else {
                 ScreenshotsSetup(library: library)
             }
@@ -101,7 +106,7 @@ struct ScreenshotsView: View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search words in screenshots", text: $library.query)
+                TextField("Search words or what’s in screenshots", text: $library.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                 if !library.query.isEmpty {
@@ -328,6 +333,70 @@ struct ScreenshotTile: View {
             }
             .padding(.horizontal, 2)
         }
+        .help(entry.caption)
+    }
+}
+
+/// The selected screenshot: its name, what it shows, its text and the main actions.
+struct ScreenshotDetail: View {
+    let entry: ScreenshotIndex.Entry
+    @ObservedObject var library: ScreenshotLibrary
+    let quickLook: (URL) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Thumbnail(url: entry.url, size: CGSize(width: 160, height: 110))
+                .frame(width: 120, height: 78)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.45)))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onTapGesture { quickLook(entry.url) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                if !entry.caption.isEmpty {
+                    Label(entry.caption, systemImage: "eye")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .lineLimit(2)
+                        .help("What Apple’s on-device model sees in the screenshot. Searchable.")
+                }
+                Text(entry.text.isEmpty ? "No text found" : entry.text.split(whereSeparator: \.isNewline).prefix(4).joined(separator: " · "))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Text("\(entry.fileName) · \(entry.captured.formatted(date: .abbreviated, time: .shortened))\(sourceNote)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 6) {
+                Button("Quick Look") { quickLook(entry.url) }
+                HStack(spacing: 6) {
+                    Button("Copy Text") { library.copyText(entry) }.disabled(entry.text.isEmpty)
+                    Button("Show in Finder") { Dialogs.reveal([entry.url]) }
+                }
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var sourceNote: String {
+        switch ScreenshotReading.NameSource(rawValue: entry.nameSource ?? "") {
+        case .model: " · named by Apple Intelligence"
+        case .text: " · named from its text"
+        case .caption: " · named from what it shows"
+        case .app: " · named from the app in front"
+        case .date: " · no text or picture to name it by"
+        case nil: ""
+        }
     }
 }
 
@@ -362,6 +431,7 @@ struct ScreenshotRow: View {
 
     private var snippet: String {
         let text = entry.text.split(whereSeparator: \.isNewline).prefix(3).joined(separator: " · ")
+        if !entry.caption.isEmpty { return text.isEmpty ? entry.caption : entry.caption + " — " + text }
         return text.isEmpty ? "No text found" : text
     }
 }
@@ -428,7 +498,7 @@ struct EmptyState: View {
                 .foregroundStyle(.tertiary)
             Text(searching ? "Nothing matches “\(query)”" : paused ? "Paused" : "New screenshots appear here")
                 .font(.system(size: 15, weight: .semibold))
-            Text(searching ? "Search looks at the words inside each screenshot and at its name."
+            Text(searching ? "Search looks at the words inside each screenshot, what it shows and its name."
                            : paused ? "Resume to read new screenshots." : "Take one with ⇧⌘4. Pocket reads its text and suggests a name.")
                 .font(.callout)
                 .foregroundStyle(.secondary)

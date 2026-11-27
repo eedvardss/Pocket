@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SQLite3
 import XCTest
 @testable import PocketCore
 
@@ -260,7 +261,11 @@ final class ScreenshotFilesTests: XCTestCase {
             index: index, log: RenameLog(url: root.appendingPathComponent("log-\(UUID().uuidString).jsonl")), folder: folder,
             settings: .init(autoRename: autoRename), since: since, customPrefix: nil,
             reader: { url in [ScreenshotNaming.Line(text: "Text of \(url.lastPathComponent.prefix(10))")] },
-            namer: { lines, _, _ in (ScreenshotNaming.fallbackName(lines: lines + [.init(text: "Xcode build failed")]) ?? "x-y", .text) },
+            namer: { _, lines, _, _, _ in
+                ScreenshotReading.Naming(name: ScreenshotNaming.fallbackName(lines: lines + [.init(text: "Xcode build failed")]) ?? "x-y",
+                                         source: .text, caption: "A test caption about a lighthouse")
+            },
+            frontmostApp: { nil },
             settle: { _ in true })
     }
 
@@ -373,17 +378,210 @@ final class ScreenshotNamingReport: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-naming-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        var report = "| # | before | model + fallback | fallback only | source |\n|---|---|---|---|---|\n"
+        var report = "| # | before | picture + text | text rules only | source | caption |\n|---|---|---|---|---|---|\n"
         for (number, sample) in Self.samples.enumerated() {
             let name = String(format: "Screenshot 2026-11-26 at 16.%02d.%02d.png", number / 60 + 10, number % 60)
             let url = try SyntheticScreenshot.write(to: folder, name: name, title: sample.0, lines: sample.1)
             let lines = try ScreenshotReading.recognizeText(at: url)
             let captured = ScreenshotNaming.captureDate(fromName: name)!
-            let full = await ScreenshotReading.name(for: lines, captured: captured)
+            let image = try ScreenshotReading.cgImage(at: url)
+            let full = await ScreenshotReading.name(for: lines, image: image, captured: captured)
             let fallback = await ScreenshotReading.name(for: lines, captured: captured, useModel: false)
-            report += "| \(number + 1) | \(name) | \(full.name) | \(fallback.name) | \(full.source.rawValue) |\n"
+            report += "| \(number + 1) | \(name) | \(full.name) | \(fallback.name) | \(full.source.rawValue) | \(full.caption) |\n"
         }
         print("NAMING REPORT\n" + report)
         try report.write(toFile: ProcessInfo.processInfo.environment["POCKET_NAMING_REPORT"]!, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Screenshots without text
+
+/// Drawings with no words: shapes and colours, an unlabelled chart, a made-up app window.
+enum WordlessScreenshot {
+    static func png(_ draw: (CGSize) -> Void) -> Data {
+        let size = CGSize(width: 1200, height: 760)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        draw(size)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    static let shapes = png { size in
+        NSColor.systemBlue.setFill(); NSRect(origin: .zero, size: size).fill()
+        NSColor.systemRed.setFill(); NSBezierPath(ovalIn: NSRect(x: 420, y: 160, width: 420, height: 420)).fill()
+    }
+
+    static let chart = png { size in
+        NSColor.white.setFill(); NSRect(origin: .zero, size: size).fill()
+        NSColor.black.setFill()
+        NSRect(x: 100, y: 80, width: 5, height: 600).fill()
+        NSRect(x: 100, y: 80, width: 1000, height: 5).fill()
+        for (index, height) in [180, 420, 300, 540, 120].enumerated() {
+            NSColor.systemTeal.setFill()
+            NSRect(x: 160 + index * 190, y: 85, width: 130, height: height).fill()
+        }
+    }
+
+    static let interface = png { size in
+        NSColor(white: 0.95, alpha: 1).setFill(); NSRect(origin: .zero, size: size).fill()
+        NSColor(white: 0.86, alpha: 1).setFill(); NSRect(x: 0, y: size.height - 56, width: size.width, height: 56).fill()
+        for (index, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
+            color.setFill(); NSBezierPath(ovalIn: NSRect(x: 24 + index * 30, y: Int(size.height) - 38, width: 18, height: 18)).fill()
+        }
+        NSColor(white: 0.9, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 260, height: size.height - 56).fill()
+        NSColor.white.setFill()
+        for row in 0..<4 { NSBezierPath(roundedRect: NSRect(x: 320, y: 520 - row * 130, width: 820, height: 100), xRadius: 14, yRadius: 14).fill() }
+        NSColor.systemBlue.setFill(); NSBezierPath(roundedRect: NSRect(x: 960, y: 40, width: 180, height: 48), xRadius: 24, yRadius: 24).fill()
+    }
+
+    static let all: [(String, Data)] = [("shapes", shapes), ("chart", chart), ("interface", interface)]
+}
+
+final class ScreenshotPictureTests: XCTestCase {
+    func testModelNamesMayUseWordsFromTheCaption() {
+        XCTAssertTrue(ScreenshotNaming.isGrounded("red-circle-blue", text: "", caption: "A red circle on a blue background."))
+        XCTAssertFalse(ScreenshotNaming.isGrounded("green-square", text: "", caption: "A red circle on a blue background."),
+                       "words must come from the caption or the text")
+        XCTAssertFalse(ScreenshotNaming.isGrounded("invoice-2026-114", text: "Invoice", caption: "An invoice numbered 2026-114."),
+                       "numbers must be in the recognised text")
+        XCTAssertTrue(ScreenshotNaming.isGrounded("invoice-2026-114", text: "Invoice number 2026-114", caption: "An invoice."))
+        XCTAssertFalse(ScreenshotNaming.isGrounded("emily-johnson-profile", text: "Profile", caption: "The profile page of Emily Johnson."),
+                       "a person's name the text doesn't show is refused")
+    }
+
+    func testCaptionsLoseIdentifiers() {
+        let cleaned = ScreenshotNaming.cleanCaption("An email from anna.berzina@example.com to Emily Johnson about card 4111 1111 1111 1111, see https://x.y/z.",
+                                                    text: "")
+        XCTAssertFalse(cleaned.contains("@"))
+        XCTAssertFalse(cleaned.contains("4111"))
+        XCTAssertFalse(cleaned.contains("https"))
+        XCTAssertFalse(cleaned.contains("Emily"))
+        XCTAssertTrue(cleaned.contains("email"))
+        XCTAssertTrue(ScreenshotNaming.cleanCaption("Order 48213 has shipped.", text: "Order 48213").contains("48213"),
+                      "numbers the screenshot itself shows stay")
+    }
+
+    func testFallsBackFromPictureToAppToDate() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 16, minute: 37, second: 5))!
+        let good: ScreenshotReading.Describer = { _, _ in .init(caption: "A red circle on a blue background.", name: "red-circle-on-blue") }
+        let invented: ScreenshotReading.Describer = { _, _ in .init(caption: "A red circle on a blue background.", name: "logo-for-acme-2027") }
+        let none: ScreenshotReading.Describer = { _, _ in nil }
+
+        let model = await ScreenshotReading.name(for: [], captured: date, frontmostApp: "Figma", describe: good)
+        XCTAssertEqual(model.name, "red-circle-on-blue")
+        XCTAssertEqual(model.source, .model)
+        XCTAssertEqual(model.caption, "A red circle on a blue background.")
+
+        let fromCaption = await ScreenshotReading.name(for: [], captured: date, frontmostApp: "Figma", describe: invented)
+        XCTAssertEqual(fromCaption.name, "red-circle-blue-background", "an invented name gives way to the caption's own words")
+        XCTAssertEqual(ScreenshotNaming.captionName("A bar chart with five bars of different heights."), "bar-chart-five-bars")
+        XCTAssertEqual(fromCaption.source, .caption)
+
+        let fromApp = await ScreenshotReading.name(for: [], captured: date, frontmostApp: "Figma", describe: none)
+        XCTAssertEqual(fromApp.name, "figma-2026-11-27-16-37")
+        XCTAssertEqual(fromApp.source, .app)
+
+        let lastResort = await ScreenshotReading.name(for: [], captured: date, describe: none)
+        XCTAssertEqual(lastResort.source, .date)
+
+        // Text in a language the model doesn't know is named by the rules, but the caption is kept for search.
+        let latvian = [ScreenshotNaming.Line(text: "Lekcija atcelta", confidence: 0.9), ScreenshotNaming.Line(text: "Šodien nebūs", confidence: 0.9)]
+        let mixed = await ScreenshotReading.name(for: latvian, captured: date, describe: { _, _ in .init(caption: "A notice on a white page.", name: "notice-white-page") })
+        XCTAssertEqual(mixed.name, "lekcija-atcelta")
+        XCTAssertEqual(mixed.caption, "A notice on a white page.")
+    }
+
+    func testOldIndexesGainSearchableCaptions() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-old-index-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var db: OpaquePointer?
+        sqlite3_open(url.path, &db)
+        sqlite3_exec(db, """
+            CREATE TABLE shots (id TEXT PRIMARY KEY, path TEXT NOT NULL, original_name TEXT NOT NULL, suggested_name TEXT,
+                name_source TEXT, captured REAL NOT NULL, text TEXT NOT NULL DEFAULT '', width INTEGER, height INTEGER);
+            CREATE VIRTUAL TABLE shots_fts USING fts5(id UNINDEXED, name, text, tokenize = 'unicode61 remove_diacritics 2');
+            INSERT INTO shots VALUES ('1', '/tmp/a.png', 'a.png', 'old-name', 'text', 1, 'old words', 1, 1);
+            INSERT INTO shots_fts VALUES ('1', 'a png', 'old words');
+            """, nil, nil, nil)
+        sqlite3_close(db)
+
+        let index = try ScreenshotIndex(url: url)
+        XCTAssertEqual(index.search("old words").map(\.id), ["1"], "existing rows survive")
+        var entry = try XCTUnwrap(index.entry(id: "1"))
+        entry.caption = "A lighthouse at sunset"
+        try index.upsert(entry)
+        XCTAssertEqual(index.search("lighthouse").map(\.id), ["1"])
+        XCTAssertEqual(index.search("old-name").map(\.id), ["1"], "the suggested name is searchable too")
+    }
+
+    func testServiceStoresCaptionsAndAppNames() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-pictures-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let real = URL(fileURLWithPath: realpath(folder.path, nil).map { defer { free($0) }; return String(cString: $0) } ?? folder.path)
+        defer { try? FileManager.default.removeItem(at: real) }
+        try WordlessScreenshot.shapes.write(to: real.appendingPathComponent("Screenshot 2026-11-27 at 16.37.05.png"))
+        let index = try ScreenshotIndex(url: real.appendingPathComponent("index.sqlite"))
+        let service = ScreenshotService(
+            index: index, log: RenameLog(url: real.appendingPathComponent("log.jsonl")), folder: real,
+            since: Date().addingTimeInterval(-60), customPrefix: nil,
+            reader: { _ in [] },
+            namer: { _, lines, captured, app, _ in
+                await ScreenshotReading.name(for: lines, captured: captured, frontmostApp: app, describe: { _, _ in nil })
+            },
+            frontmostApp: { "Figma" }, settle: { _ in true })
+        await service.scan()
+        let entry = try XCTUnwrap(index.allEntries().first)
+        XCTAssertEqual(entry.nameSource, "app")
+        XCTAssertTrue(entry.suggestedName?.hasPrefix("figma-2026-11-27-16-37") ?? false, entry.suggestedName ?? "")
+    }
+
+    /// Needs Apple's on-device model with images (macOS 27); skipped where it isn't available.
+    func testWordlessScreenshotsGetNamesAndSearchableCaptions() async throws {
+        guard ScreenshotReading.modelAvailable, #available(macOS 27.0, *) else { throw XCTSkip("on-device model with images not available") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-wordless-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = try ScreenshotIndex(url: folder.appendingPathComponent("index.sqlite"))
+        var lines = ["| kind | name | source | caption |", "|---|---|---|---|"]
+        for (number, (kind, data)) in WordlessScreenshot.all.enumerated() {
+            let url = folder.appendingPathComponent("Screenshot 2026-11-27 at 16.0\(number).00.png")
+            try data.write(to: url)
+            let text = try ScreenshotReading.recognizeText(at: url)
+            XCTAssertTrue(text.isEmpty, "\(kind) has no words")
+            let image = try XCTUnwrap(ScreenshotReading.cgImage(at: url))
+            let naming = await ScreenshotReading.name(for: text, image: image, captured: Date())
+            XCTAssertFalse(naming.name.hasPrefix("screenshot-"), "\(kind) got only a date: \(naming.name)")
+            XCTAssertTrue([.model, .caption].contains(naming.source), "\(kind): \(naming.source)")
+            XCTAssertFalse(naming.caption.isEmpty)
+            lines.append("| \(kind) | \(naming.name) | \(naming.source.rawValue) | \(naming.caption) |")
+
+            try index.upsert(ScreenshotIndex.Entry(id: kind, path: url.path, originalName: url.lastPathComponent, suggestedName: naming.name,
+                                                   nameSource: naming.source.rawValue, captured: Date(), text: "", caption: naming.caption,
+                                                   width: 1200, height: 760))
+            // A word from what it shows finds it, though it has no text at all.
+            let word = try XCTUnwrap(ScreenshotNaming.contentWords(naming.caption).first { $0.count >= 4 })
+            XCTAssertTrue(index.search(word).contains { $0.id == kind }, "searching “\(word)” finds the \(kind)")
+        }
+        print("WORDLESS\n" + lines.joined(separator: "\n"))
+        if let out = ProcessInfo.processInfo.environment["POCKET_NAMING_REPORT"] {
+            try lines.joined(separator: "\n").write(toFile: out + ".wordless.md", atomically: true, encoding: .utf8)
+        }
+    }
+
+    func testWordlessScreenshotsWithoutTheModelStillGetAName() async throws {
+        for (_, data) in WordlessScreenshot.all {
+            let image = try XCTUnwrap(NSBitmapImageRep(data: data)?.cgImage)
+            let withApp = await ScreenshotReading.name(for: [], image: image, captured: Date(), frontmostApp: "Preview", useModel: false)
+            XCTAssertEqual(withApp.source, .app)
+            XCTAssertTrue(withApp.name.hasPrefix("preview-"))
+            let without = await ScreenshotReading.name(for: [], image: image, captured: Date(), useModel: false)
+            XCTAssertEqual(without.source, .date)
+            XCTAssertTrue(without.caption.isEmpty)
+        }
     }
 }

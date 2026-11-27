@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Keeps the index in step with the screenshot folder: reads and names new screenshots as they
@@ -31,7 +32,10 @@ public actor ScreenshotService {
     private var watcher: FolderWatcher?
     private var inFlight = Set<String>()
     private let customPrefix: String?
-    private let namer: @Sendable ([ScreenshotNaming.Line], Date, Bool) async -> (String, ScreenshotReading.NameSource)
+    /// (file, recognised text, capture date, app in front, use the model) → name and caption.
+    public typealias Namer = @Sendable (URL, [ScreenshotNaming.Line], Date, String?, Bool) async -> ScreenshotReading.Naming
+    private let namer: Namer
+    private let frontmostApp: @Sendable () async -> String?
     private let reader: @Sendable (URL) throws -> [ScreenshotNaming.Line]
     private let settle: @Sendable (URL) async -> Bool
     private var onChange: @Sendable () -> Void
@@ -39,9 +43,11 @@ public actor ScreenshotService {
     public init(index: ScreenshotIndex, log: RenameLog, folder: URL, settings: Settings = Settings(), since: Date = Date(),
                 customPrefix: String? = ScreenshotFolder.customPrefix(),
                 reader: @escaping @Sendable (URL) throws -> [ScreenshotNaming.Line] = { try ScreenshotReading.recognizeText(at: $0) },
-                namer: @escaping @Sendable ([ScreenshotNaming.Line], Date, Bool) async -> (String, ScreenshotReading.NameSource) = {
-                    await ScreenshotReading.name(for: $0, captured: $1, useModel: $2)
+                namer: @escaping Namer = { url, lines, captured, app, useModel in
+                    let image = useModel ? (try? ScreenshotReading.cgImage(at: url)) ?? nil : nil
+                    return await ScreenshotReading.name(for: lines, image: image, captured: captured, frontmostApp: app, useModel: useModel)
                 },
+                frontmostApp: @escaping @Sendable () async -> String? = { await ScreenshotService.currentFrontmostApp() },
                 settle: @escaping @Sendable (URL) async -> Bool = { await ScreenshotFolder.waitUntilSettled($0) },
                 onChange: @escaping @Sendable () -> Void = {}) {
         self.index = index
@@ -52,6 +58,7 @@ public actor ScreenshotService {
         self.customPrefix = customPrefix
         self.reader = reader
         self.namer = namer
+        self.frontmostApp = frontmostApp
         self.settle = settle
         self.onChange = onChange
     }
@@ -145,15 +152,19 @@ public actor ScreenshotService {
         guard let id = ScreenshotFolder.identity(url), !inFlight.contains(id) else { return nil }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
+        // The app in front right after a screenshot is the one it was taken in; for older files nobody knows.
+        let justTaken = Date().timeIntervalSince(ScreenshotFolder.creationDate(url) ?? .distantPast) < 30
+        let app = justTaken ? await frontmostApp() : nil
         guard await settle(url), FileManager.default.fileExists(atPath: url.path) else { return nil }
 
         let captured = ScreenshotNaming.captureDate(fromName: url.lastPathComponent) ?? ScreenshotFolder.creationDate(url) ?? Date()
         let lines = (try? reader(url)) ?? []
-        let (name, source) = await namer(lines, captured, settings.useModel)
+        let naming = await namer(url, lines, captured, app, settings.useModel)
+        let name = naming.name, source = naming.source
         let size = ScreenshotReading.pixelSize(at: url) ?? .zero
         var entry = ScreenshotIndex.Entry(id: id, path: url.path, originalName: url.lastPathComponent, suggestedName: name,
                                           nameSource: source.rawValue, captured: captured, text: lines.map(\.text).joined(separator: "\n"),
-                                          width: Int(size.width), height: Int(size.height))
+                                          caption: naming.caption, width: Int(size.width), height: Int(size.height))
         // A file that moved or was renamed while it was being read keeps its new place.
         guard ScreenshotFolder.identity(url) == id else { return nil }
 
@@ -197,6 +208,16 @@ public actor ScreenshotService {
     public func forget(id: String) {
         try? index.remove(id: id)
         onChange()
+    }
+
+    /// The app in front, leaving out Pocket and macOS's own screenshot tools.
+    @MainActor
+    public static func currentFrontmostApp() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !["com.apple.screencaptureui", "com.apple.Screenshot", "com.apple.screenshot.launcher"].contains(app.bundleIdentifier ?? "")
+        else { return nil }
+        return app.localizedName
     }
 
     public func clearIndex() {

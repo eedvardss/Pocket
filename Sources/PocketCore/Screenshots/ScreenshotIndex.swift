@@ -15,11 +15,13 @@ public final class ScreenshotIndex: @unchecked Sendable {
         public var nameSource: String?
         public var captured: Date
         public var text: String
+        /// What the screenshot shows, in words, from the on-device model. Empty without it.
+        public var caption: String
         public var width: Int
         public var height: Int
 
         public init(id: String, path: String, originalName: String, suggestedName: String?, nameSource: String?,
-                    captured: Date, text: String, width: Int, height: Int) {
+                    captured: Date, text: String, caption: String = "", width: Int, height: Int) {
             self.id = id
             self.path = path
             self.originalName = originalName
@@ -27,6 +29,7 @@ public final class ScreenshotIndex: @unchecked Sendable {
             self.nameSource = nameSource
             self.captured = captured
             self.text = text
+            self.caption = caption
             self.width = width
             self.height = height
         }
@@ -56,11 +59,31 @@ public final class ScreenshotIndex: @unchecked Sendable {
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS shots (
                 id TEXT PRIMARY KEY, path TEXT NOT NULL, original_name TEXT NOT NULL, suggested_name TEXT,
-                name_source TEXT, captured REAL NOT NULL, text TEXT NOT NULL DEFAULT '', width INTEGER, height INTEGER);
+                name_source TEXT, captured REAL NOT NULL, text TEXT NOT NULL DEFAULT '', width INTEGER, height INTEGER,
+                caption TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS shots_captured ON shots(captured);
-            CREATE VIRTUAL TABLE IF NOT EXISTS shots_fts USING fts5(
-                id UNINDEXED, name, text, tokenize = 'unicode61 remove_diacritics 2');
             """)
+        try migrate()
+    }
+
+    /// Indexes made before captions existed get the column, and their search table is rebuilt to include it.
+    private func migrate() throws {
+        let columns = try withStatement("PRAGMA table_info(shots)") { statement -> [String] in
+            var names: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW { names.append(String(cString: sqlite3_column_text(statement, 1))) }
+            return names
+        }
+        if !columns.contains("caption") { try execute("ALTER TABLE shots ADD COLUMN caption TEXT NOT NULL DEFAULT '';") }
+        let search = try withStatement("SELECT sql FROM sqlite_master WHERE name = 'shots_fts'") { statement in
+            sqlite3_step(statement) == SQLITE_ROW ? String(cString: sqlite3_column_text(statement, 0)) : ""
+        }
+        if !search.contains("caption") {
+            try execute("""
+                DROP TABLE IF EXISTS shots_fts;
+                CREATE VIRTUAL TABLE shots_fts USING fts5(id UNINDEXED, name, text, caption, tokenize = 'unicode61 remove_diacritics 2');
+                """)
+            for entry in allEntries() { try refreshSearch(id: entry.id) }
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -108,12 +131,13 @@ public final class ScreenshotIndex: @unchecked Sendable {
 
     public func upsert(_ entry: Entry) throws {
         try run("""
-            INSERT INTO shots (id, path, original_name, suggested_name, name_source, captured, text, width, height)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO shots (id, path, original_name, suggested_name, name_source, captured, text, width, height, caption)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET path = excluded.path, suggested_name = excluded.suggested_name,
-                name_source = excluded.name_source, text = excluded.text, width = excluded.width, height = excluded.height
+                name_source = excluded.name_source, text = excluded.text, width = excluded.width, height = excluded.height,
+                caption = excluded.caption
             """, [entry.id, entry.path, entry.originalName, entry.suggestedName, entry.nameSource,
-                  entry.captured.timeIntervalSince1970, entry.text, entry.width, entry.height])
+                  entry.captured.timeIntervalSince1970, entry.text, entry.width, entry.height, entry.caption])
         try refreshSearch(id: entry.id)
     }
 
@@ -137,8 +161,9 @@ public final class ScreenshotIndex: @unchecked Sendable {
         try run("DELETE FROM shots_fts WHERE id = ?", [id])
         // The name is searchable as words: "xcode-no-such-module" → "xcode no such module".
         try run("""
-            INSERT INTO shots_fts (id, name, text)
-            SELECT id, replace(replace(path, rtrim(path, replace(path, '/', '')), ''), '-', ' '), text FROM shots WHERE id = ?
+            INSERT INTO shots_fts (id, name, text, caption)
+            SELECT id, replace(replace(path, rtrim(path, replace(path, '/', '')), ''), '-', ' ') || ' ' || replace(coalesce(suggested_name, ''), '-', ' '),
+                   text, caption FROM shots WHERE id = ?
             """, [id])
     }
 
@@ -179,7 +204,7 @@ public final class ScreenshotIndex: @unchecked Sendable {
             while sqlite3_step(statement) == SQLITE_ROW {
                 entries.append(Entry(id: text(0) ?? "", path: text(1) ?? "", originalName: text(2) ?? "", suggestedName: text(3),
                                      nameSource: text(4), captured: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
-                                     text: text(6) ?? "", width: Int(sqlite3_column_int64(statement, 7)),
+                                     text: text(6) ?? "", caption: text(9) ?? "", width: Int(sqlite3_column_int64(statement, 7)),
                                      height: Int(sqlite3_column_int64(statement, 8))))
             }
             return entries
