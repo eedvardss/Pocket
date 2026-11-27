@@ -37,10 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeLauncher() -> LauncherPanel {
         let model = LauncherModel()
         let item = { (symbol: String, title: String, action: @escaping () -> Void) in
-            LauncherModel.Item(symbol: symbol, title: title) { [weak self] in
-                self?.launcher.close()
-                action()
-            }
+            LauncherModel.Item(symbol: symbol, title: title, action: action)
         }
         model.tools = [
             item("arrow.down.circle", "Download") { [weak self] in self?.download() },
@@ -55,10 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.switches = [
             item("keyboard", "Lock Keyboard") { [weak self] in self?.lockKeyboard() },
             // Removes fonts, sizes, colours and links from text as soon as you copy it.
-            item("textformat", "Clean Copied Text") { [weak self] in self?.toggleCleanText() },
+            LauncherModel.Item(symbol: "textformat", title: "Clean Copied Text", isToggle: true) { [weak self, weak model] in
+                self?.toggleCleanText()
+                model?.cleanTextOn = self?.clipboardCleaner.isRunning ?? false
+            },
             LauncherModel.Item(symbol: "power", title: "Quit Pocket", hint: "⌘Q") { [weak self] in self?.quit() },
         ]
         model.quit = { [weak self] in self?.quit() }
+        model.close = { [weak self] in self?.launcher.close() }
         let panel = LauncherPanel(model: model)
         panel.statusButton = statusItem.button
         return panel

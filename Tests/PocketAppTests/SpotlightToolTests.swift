@@ -83,6 +83,31 @@ final class SpotlightToolTests: XCTestCase {
         XCTAssertFalse(model.handle(.escape))
     }
 
+    func testSwitchesFlipInPlaceAndToolsCloseTheMenu() {
+        let model = launcher()
+        var closed = 0, opened = 0
+        model.close = { closed += 1 }
+        model.tools[0].action = { opened += 1 }
+        let cleanIndex = model.items.firstIndex { $0.title == "Clean Copied Text" }!
+        model.switches[cleanIndex - model.tools.count] = LauncherModel.Item(symbol: "textformat", title: "Clean Copied Text", isToggle: true) {
+            model.cleanTextOn.toggle()
+        }
+        let size = SpotlightRendering.size(LauncherView(model: model))
+
+        model.selection = cleanIndex
+        XCTAssertTrue(model.handle(.enter))
+        XCTAssertTrue(model.cleanTextOn, "↩ flips it on")
+        XCTAssertEqual(closed, 0, "and the menu stays open")
+        model.run(model.items[cleanIndex])
+        XCTAssertFalse(model.cleanTextOn, "a click flips it back")
+        XCTAssertEqual(closed, 0)
+        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: model)), size, "nothing moves")
+
+        XCTAssertTrue(model.handle(.command("1")))
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(closed, 1, "opening a tool closes the menu")
+    }
+
     // MARK: Convert
 
     func testConvertSuggestsFormats() {

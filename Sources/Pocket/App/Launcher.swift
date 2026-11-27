@@ -11,6 +11,8 @@ final class LauncherModel: ObservableObject {
         var title: String
         /// Replaces the ⌘ number.
         var hint: String? = nil
+        /// A switch (Clean Copied Text): choosing it flips it and the menu stays open.
+        var isToggle = false
         var action: () -> Void
     }
 
@@ -20,8 +22,16 @@ final class LauncherModel: ObservableObject {
     var tools: [Item] = []
     var switches: [Item] = []
     var quit: () -> Void = {}
+    /// Closes the menu: after choosing anything but a switch.
+    var close: () -> Void = {}
 
     var items: [Item] { tools + switches }
+
+    /// Runs a row: a tool opens (and the menu closes first); a switch flips in place.
+    func run(_ item: Item) {
+        if !item.isToggle { close() }
+        item.action()
+    }
 
     func refresh(cleanText: Bool, lyrics: Bool) {
         cleanTextOn = cleanText
@@ -37,12 +47,12 @@ final class LauncherModel: ObservableObject {
             selection = min(items.count - 1, selection + 1)
         case .enter:
             guard items.indices.contains(selection) else { return false }
-            items[selection].action()
+            run(items[selection])
         case .command("q"):
             quit()
         case .command(let character):
             guard let number = Int(character), items.indices.contains(number - 1) else { return false }
-            items[number - 1].action()
+            run(items[number - 1])
         case .escape:
             return false
         }
@@ -113,6 +123,8 @@ struct LauncherView: View {
                 .lineLimit(1)
             Spacer(minLength: 24)
             Text(trailing(item, index: index, selected: selected))
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.15), value: model.cleanTextOn)
                 .font(.system(size: MenuMetrics.font))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -127,11 +139,11 @@ struct LauncherView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: item.action)
+        .onTapGesture { model.run(item) }
         .onHover { if $0 { model.selection = index } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { item.action() }
+        .accessibilityAction { model.run(item) }
     }
 }
 
