@@ -118,6 +118,12 @@ struct SpotlightSurface: ViewModifier {
                 .clipShape(shape)
             }
             .background { SpotlightShadow(shape: shape, depth: depth, dark: dark) }
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: SpotlightGlassFramesKey.self,
+                                           value: [geometry.frame(in: .named(SpotlightRoot<EmptyView>.space))])
+                }
+            }
             .overlay {
                 shape.strokeBorder(LinearGradient(
                     colors: dark ? [.white.opacity(0.32), .white.opacity(0.09), .white.opacity(0.18)]
@@ -337,9 +343,11 @@ struct SpotlightDoneMark: View {
 struct SpotlightList<Content: View>: View {
     var width: CGFloat = Spot.width
     @ViewBuilder var content: Content
+    @Namespace private var selection
 
     var body: some View {
         VStack(spacing: 0) { content }
+            .environment(\.spotlightSelection, selection)
             .padding(.vertical, Spot.panelPadding)
             .frame(width: width)
             .spotlightSurface(cornerRadius: Spot.panelRadius)
@@ -357,6 +365,7 @@ struct SpotlightRow<Icon: View, Accessory: View>: View {
     var hover: (() -> Void)?
     @ViewBuilder var icon: Icon
     @ViewBuilder var accessory: Accessory
+    @Environment(\.spotlightSelection) private var selectionSpace
 
     var body: some View {
         HStack(spacing: 0) {
@@ -388,10 +397,15 @@ struct SpotlightRow<Icon: View, Accessory: View>: View {
         .frame(height: Spot.rowHeight)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                let highlight = RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(.primary.opacity(0.13))
                     .padding(.horizontal, Spot.panelPadding)
                     .padding(.vertical, 1)
+                if let selectionSpace {
+                    highlight.matchedGeometryEffect(id: "selection", in: selectionSpace)
+                } else {
+                    highlight
+                }
             }
         }
         .contentShape(Rectangle())
@@ -503,29 +517,50 @@ final class SpotlightWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// The window is mostly transparent room for the shadow and for the panel to grow into, so it may
+    /// reach under the menu bar: AppKit would otherwise push it (and the glass) down below it.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// Grows and shrinks its window with the content, keeping the top edge where it is.
-final class SpotlightHostingView<Content: View>: NSHostingView<Content> {
-    override func invalidateIntrinsicContentSize() {
-        super.invalidateIntrinsicContentSize()
-        DispatchQueue.main.async { [weak self] in self?.fitWindow() }
-    }
+/// Where the glass shapes are, in the window's content (top-left origin), so clicks anywhere else go
+/// through to whatever is behind the window.
+struct SpotlightGlassFramesKey: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
+}
 
-    func fitWindow() {
-        guard let window else { return }
-        let size = fittingSize
-        guard size.width > 0, size.height > 0, size != window.frame.size else { return }
-        var frame = window.frame
-        frame.origin.y = frame.maxY - size.height
-        frame.origin.x = frame.midX - size.width / 2
-        frame.size = size
-        window.setFrame(frame, display: true)
+/// The shapes' frames, reported by the content.
+@MainActor
+final class SpotlightGlassFrames {
+    var frames: [CGRect] = [] { didSet { changed() } }
+    var changed: () -> Void = {}
+}
+
+/// The root of a Spotlight window: the content pinned to the top of a window that never changes size,
+/// with room around it for the shadow, reporting where its glass is.
+struct SpotlightRoot<Content: View>: View {
+    static var space: String { "spotlightWindow" }
+    let content: Content
+    let glass: SpotlightGlassFrames
+
+    var body: some View {
+        content
+            .padding(Spot.shadowInsets)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .coordinateSpace(name: Self.space)
+            .onPreferenceChange(SpotlightGlassFramesKey.self) { frames in
+                MainActor.assumeIsolated { glass.frames = frames }
+            }
     }
 }
 
 /// The controller of every Spotlight-style Pocket window: hosts the content with room for its shadow,
 /// places it where Spotlight sits, routes keys, closes on Esc and (optionally) when you click elsewhere.
+///
+/// The window keeps one size from the moment it opens, reaching down to the bottom of the screen: the
+/// panel grows and shrinks inside it with SwiftUI's own animation, never by resizing the window (a resize
+/// lands a frame after the content changes, which flickered). Only the glass takes clicks.
 @MainActor
 class SpotlightPanel: NSWindowController, NSWindowDelegate {
     /// Closes when Pocket stops being the active app, as Spotlight does. Off for tools whose results you
@@ -535,18 +570,26 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     var onKey: (SpotlightKey) -> Bool = { _ in false }
     /// Called whenever the window closes (Esc, clicking elsewhere, or `close()`).
     var onClose: () -> Void = {}
+    /// Where the glass is, for letting clicks elsewhere through.
+    let glass = SpotlightGlassFrames()
     private var monitor: Any?
+    private var mouseMonitors: [Any] = []
     private var placed = false
+    /// The content's natural size, measured once: the window is this wide, and at least this tall.
+    let naturalSize: NSSize
 
     init<Content: View>(_ content: Content, closesWhenInactive: Bool = true) {
         self.closesWhenInactive = closesWhenInactive
-        let hosting = SpotlightHostingView(rootView: content.padding(Spot.shadowInsets))
-        hosting.sizingOptions = [.intrinsicContentSize]
-        let window = SpotlightWindow(size: hosting.fittingSize)
+        naturalSize = NSHostingView(rootView: content.padding(Spot.shadowInsets)).fittingSize
+        let hosting = NSHostingView(rootView: SpotlightRoot(content: content, glass: glass))
+        // The window's size is set by the panel, never by the content.
+        hosting.sizingOptions = []
+        let window = SpotlightWindow(size: naturalSize)
         window.contentView = hosting
         window.level = closesWhenInactive ? .floating : .normal
         super.init(window: window)
         window.delegate = self
+        glass.changed = { [weak self] in self?.updateMouseThrough() }
     }
 
     @available(*, unavailable)
@@ -556,7 +599,6 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
 
     func present() {
         guard let window else { return }
-        (window.contentView as? any SpotlightFitting)?.fit()
         if !placed {
             place(window)
             placed = !placesEachTime
@@ -565,6 +607,7 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         startKeys()
+        startMouse()
     }
 
     /// Placed again every time it opens, rather than staying where it was moved to.
@@ -573,11 +616,20 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     /// Centred, a fifth of the way down the screen, where Spotlight appears.
     func place(_ window: NSWindow) {
         guard let screen = NSScreen.main ?? window.screen else { return }
-        let visible = screen.frame
-        let size = window.frame.size
-        let top = visible.maxY - visible.height * 0.2 + Spot.shadowInsets.top
-        window.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: top - size.height))
+        let glassTop = screen.frame.maxY - screen.frame.height * 0.2
+        window.setFrame(Self.frame(glassTop: glassTop, centerX: screen.frame.midX, natural: naturalSize, screen: screen.visibleFrame),
+                        display: false)
     }
+
+    /// The window's one frame: as wide as the content, from just above the glass down to the bottom of
+    /// the screen, so the panel can grow to its largest without the window changing.
+    static func frame(glassTop: CGFloat, centerX: CGFloat, natural: NSSize, screen visible: NSRect) -> NSRect {
+        let top = glassTop + Spot.shadowInsets.top
+        let height = max(natural.height, top - visible.minY)
+        return NSRect(x: (centerX - natural.width / 2).rounded(), y: top - height, width: natural.width, height: height)
+    }
+
+    // MARK: Keys
 
     private func startKeys() {
         guard monitor == nil else { return }
@@ -612,8 +664,43 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         return false
     }
 
+    // MARK: Clicks through the clear part
+
+    private func startMouse() {
+        guard mouseMonitors.isEmpty else { return }
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateMouseThrough() }
+        }) { mouseMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            self?.updateMouseThrough()
+            return event
+        }) { mouseMonitors.append(local) }
+        updateMouseThrough()
+    }
+
+    private func stopMouse() {
+        mouseMonitors.forEach(NSEvent.removeMonitor)
+        mouseMonitors = []
+    }
+
+    /// Whether a point on screen is on the glass (anything else lets clicks through).
+    func isOnGlass(_ screenPoint: NSPoint) -> Bool {
+        guard let window, let content = window.contentView else { return false }
+        let point = window.convertPoint(fromScreen: screenPoint)
+        let flipped = CGPoint(x: point.x, y: content.bounds.height - point.y)
+        return glass.frames.contains { $0.insetBy(dx: -2, dy: -2).contains(flipped) }
+    }
+
+    private func updateMouseThrough() {
+        guard let window, window.isVisible else { return }
+        let through = !isOnGlass(NSEvent.mouseLocation)
+        if window.ignoresMouseEvents != through { window.ignoresMouseEvents = through }
+    }
+
     func windowWillClose(_ notification: Notification) {
         stopKeys()
+        stopMouse()
         onClose()
     }
 
@@ -628,11 +715,68 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
     }
 }
 
-@MainActor
-protocol SpotlightFitting { func fit() }
+// MARK: - Motion
 
-extension SpotlightHostingView: SpotlightFitting {
-    func fit() { fitWindow() }
+extension Spot {
+    /// One spring for everything that moves; a short cross-fade with Reduce Motion.
+    static func motion(reduce: Bool) -> Animation {
+        reduce ? .easeInOut(duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.86)
+    }
+}
+
+private struct SpotlightMotion<Value: Equatable>: ViewModifier {
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    func body(content: Content) -> some View {
+        content.animation(Spot.motion(reduce: reduce), value: value)
+    }
+}
+
+struct SpotlightTransition: ViewModifier {
+    enum Kind { case row, panel, swap }
+    var kind: Kind
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    func body(content: Content) -> some View {
+        content.transition(transition)
+    }
+
+    private var transition: AnyTransition {
+        if reduce { return .opacity }
+        switch kind {
+        case .row: return .asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity)
+        // Out of the bar and back into it.
+        case .panel: return .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+        case .swap: return .opacity
+        }
+    }
+}
+
+extension View {
+    /// Animates whatever changes with `value` with Pocket's spring (a cross-fade with Reduce Motion).
+    func spotlightMotion<Value: Equatable>(_ value: Value) -> some View {
+        modifier(SpotlightMotion(value: value))
+    }
+
+    /// How rows, panels and swapped bar content come and go.
+    func spotlightTransition(_ kind: SpotlightTransitionKind) -> some View {
+        modifier(SpotlightTransition(kind: kind))
+    }
+}
+
+typealias SpotlightTransitionKind = SpotlightTransition.Kind
+
+/// The list's selection highlight glides from row to row.
+private struct SpotlightSelectionKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var spotlightSelection: Namespace.ID? {
+        get { self[SpotlightSelectionKey.self] }
+        set { self[SpotlightSelectionKey.self] = newValue }
+    }
 }
 
 // MARK: - Action lists
@@ -721,9 +865,12 @@ struct SpotlightItems: View {
 
     var body: some View {
         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-            if item.separatorAbove { SpotlightSeparator() }
-            if let section = item.section { SpotlightSectionTitle(title: section) }
-            row(item, index).id(index)
+            Group {
+                if item.separatorAbove { SpotlightSeparator() }
+                if let section = item.section { SpotlightSectionTitle(title: section) }
+                row(item, index).id(index)
+            }
+            .spotlightTransition(.row)
         }
     }
 

@@ -99,13 +99,16 @@ struct SpeedTestView: View {
     var body: some View {
         VStack(spacing: Spot.gap) {
             SpotlightBar(symbol: "gauge.with.dots.needle.67percent", panelBelow: !model.running) {
-                if model.download == nil, !model.running {
-                    SpotlightBarText(text: "Test your connection").foregroundStyle(.secondary)
-                } else {
-                    speeds
+                ZStack(alignment: .leading) {
+                    if model.download == nil, !model.running {
+                        SpotlightBarText(text: "Test your connection").foregroundStyle(.secondary)
+                            .spotlightTransition(.swap)
+                    } else {
+                        speeds.spotlightTransition(.swap)
+                    }
                 }
             } trailing: {
-                if model.running { SpotlightRing(fraction: nil, cancel: model.stop) }
+                if model.running { SpotlightRing(fraction: nil, cancel: model.stop).spotlightTransition(.swap) }
             }
             if !model.running {
                 SpotlightList {
@@ -119,9 +122,12 @@ struct SpeedTestView: View {
                     SpotlightRow(symbol: first ? "play" : "arrow.clockwise", title: first ? "Start Test" : "Test Again",
                                  hint: "↩", selected: true, action: model.start)
                 }
+                .spotlightTransition(.panel)
             }
         }
-        .animation(.snappy(duration: 0.25), value: model.running)
+        // Starting folds the panel back into the bar; the result unfolds from it.
+        .spotlightMotion(model.running)
+        .spotlightMotion(model.errorMessage)
     }
 
     /// Download big, upload beside it; dashes until there is a number.

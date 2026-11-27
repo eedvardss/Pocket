@@ -103,6 +103,10 @@ struct ScreenshotsView: View {
                 }
             }
         }
+        // Search results and settings slide in and out; the selection glides.
+        .spotlightMotion(items.map(\.id))
+        .spotlightMotion(selection)
+        .spotlightMotion(showingSettings)
         .onAppear {
             searchFocused = true
             keys.handler = { handle($0) }

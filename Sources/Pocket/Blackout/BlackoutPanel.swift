@@ -125,8 +125,11 @@ struct BlackoutChooserView: View {
             }
             if !model.busy {
                 SpotlightList { SpotlightItems(items: items, selection: $selection) }
+                    .spotlightTransition(.panel)
             }
         }
+        .spotlightMotion(model.busy)
+        .spotlightMotion(selection)
         .onAppear { keys.handler = { handle($0) } }
     }
 }

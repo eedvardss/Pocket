@@ -209,10 +209,16 @@ struct ConvertView: View {
                         SpotlightRow(symbol: ConvertModel.symbol(for: format), title: format.uppercased(),
                                      hint: spotlightHint(index, selected: model.selection), selected: index == model.selection,
                                      action: { model.convert(to: format) }, hover: { model.selection = index })
+                            .spotlightTransition(.row)
                     }
                 }
+                .spotlightTransition(.panel)
             }
         }
+        // Typing filters the formats; they slide in and out and the selection glides.
+        .spotlightMotion(model.suggestions)
+        .spotlightMotion(model.selection)
+        .spotlightMotion(model.file)
         .onAppear { formatFocused = true }
         .onChange(of: model.file) { formatFocused = true }
     }

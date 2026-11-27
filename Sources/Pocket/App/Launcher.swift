@@ -67,6 +67,7 @@ enum MenuMetrics {
 
 struct LauncherView: View {
     @ObservedObject var model: LauncherModel
+    @Namespace private var selection
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,6 +84,7 @@ struct LauncherView: View {
         .frame(minWidth: MenuMetrics.minimumWidth)
         .fixedSize()
         .spotlightSurface(cornerRadius: MenuMetrics.cornerRadius, depth: .tight)
+        .spotlightMotion(model.selection)
     }
 
     private func row(_ item: LauncherModel.Item, _ index: Int) -> some View {
@@ -116,6 +118,7 @@ struct LauncherView: View {
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: MenuMetrics.selectionRadius, style: .continuous).fill(.primary.opacity(0.14))
+                    .matchedGeometryEffect(id: "selection", in: selection)
             }
         }
         .contentShape(Rectangle())
@@ -138,17 +141,29 @@ final class LauncherPanel: SpotlightPanel {
         onKey = { [weak self] key in self?.model.handle(key) ?? false }
     }
 
-    /// Hangs just below the menu bar icon, kept on screen.
+    /// Gap between the bottom of the menu bar and the menu's glass, as for a native menu.
+    static let gapBelowMenuBar: CGFloat = 5
+
+    /// Hangs just below the menu bar, its left edge under the icon, kept on screen.
     override func place(_ window: NSWindow) {
         guard let button = statusButton, let buttonWindow = button.window, let screen = buttonWindow.screen ?? NSScreen.main else {
             return super.place(window)
         }
         let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let size = window.frame.size
-        let glassWidth = size.width - Spot.shadowInsets.leading - Spot.shadowInsets.trailing
-        var glassX = icon.midX - glassWidth / 2
-        glassX = min(max(glassX, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - glassWidth - 8)
-        let glassTop = icon.minY - 6
-        window.setFrameOrigin(NSPoint(x: glassX - Spot.shadowInsets.leading, y: glassTop + Spot.shadowInsets.top - size.height))
+        // The status item's window spans the menu bar, whatever its height (taller with a notch).
+        window.setFrame(Self.frame(icon: icon, menuBarBottom: buttonWindow.frame.minY, natural: naturalSize, screen: screen.frame),
+                        display: false)
+    }
+
+    /// The window's frame for a menu whose glass top sits `gapBelowMenuBar` under the menu bar and whose
+    /// left edge lines up with the icon (moved left when it would run off the screen's right edge).
+    static func frame(icon: NSRect, menuBarBottom: CGFloat, natural: NSSize, screen: NSRect) -> NSRect {
+        let insets = Spot.shadowInsets
+        let glassWidth = natural.width - insets.leading - insets.trailing
+        let glassX = min(max(icon.minX, screen.minX + 6), screen.maxX - glassWidth - 6)
+        let glassTop = menuBarBottom - gapBelowMenuBar
+        let top = glassTop + insets.top
+        let height = natural.height
+        return NSRect(x: glassX - insets.leading, y: top - height, width: natural.width, height: height)
     }
 }

@@ -340,20 +340,31 @@ struct MacCheckView: View {
         let items = model.items
         VStack(spacing: Spot.gap) {
             SpotlightBar(symbol: model.symbol, panelBelow: !items.isEmpty) {
-                Text(model.headline)
-                    .font(.system(size: Spot.barFont))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-                    .fixedSize(horizontal: false, vertical: true)
+                ZStack(alignment: .leading) {
+                    Text(model.headline)
+                        .font(.system(size: Spot.barFont))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(model.headline)
+                        .spotlightTransition(.swap)
+                }
             } trailing: {
-                if model.isSampling { SpotlightRing(fraction: model.progress, cancel: model.cancel) }
+                if model.isSampling {
+                    SpotlightRing(fraction: model.progress, cancel: model.cancel).spotlightTransition(.swap)
+                }
             }
             if !items.isEmpty {
                 SpotlightList {
                     SpotlightItems(items: items, selection: Binding(get: { model.effectiveSelection }, set: { model.selection = $0 }))
                 }
+                .spotlightTransition(.panel)
             }
         }
+        // The result unfolds from the bar; Big Stuff's folders slide in as they're measured.
+        .spotlightMotion(model.phase)
+        .spotlightMotion(items.map(\.id))
+        .spotlightMotion(model.effectiveSelection)
     }
 }
 

@@ -73,6 +73,16 @@ final class DownloadModel: ObservableObject {
         trimmedLink.replacingOccurrences(of: #"^https?://(www\.)?"#, with: "", options: .regularExpression)
     }
 
+    /// Which of the window's shapes is showing, for animating between them.
+    var stage: String {
+        switch phase {
+        case .editing: trimmedLink.isEmpty ? "empty" : "link"
+        case .downloading: "downloading"
+        case .done: "done"
+        case .failed: "failed"
+        }
+    }
+
     var isDownloading: Bool {
         if case .downloading = phase { return true }
         return false
@@ -282,22 +292,28 @@ struct DownloadView: View {
     @FocusState private var linkFocused: Bool
 
     var body: some View {
+        let rows = model.rows
         VStack(spacing: Spot.gap) {
-            bar
-            let rows = model.rows
+            bar(panelBelow: !rows.isEmpty)
             if !rows.isEmpty {
                 SpotlightList {
-                    if model.trimmedLink.isEmpty, model.phase == .editing, !model.recents.isEmpty {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index == (model.clipboardHasLink ? 1 : 0) { SpotlightSectionTitle(title: "Recent") }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        Group {
+                            if model.trimmedLink.isEmpty, model.phase == .editing, index == (model.clipboardHasLink ? 1 : 0) {
+                                SpotlightSectionTitle(title: "Recent")
+                            }
                             rowView(row, index)
                         }
-                    } else {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in rowView(row, index) }
+                        .spotlightTransition(.row)
                     }
                 }
+                .spotlightTransition(.panel)
             }
         }
+        // Pasting, downloading and finishing morph from one state into the next.
+        .spotlightMotion(model.stage)
+        .spotlightMotion(rows.map(\.id))
+        .spotlightMotion(model.selection)
         .onAppear { linkFocused = true }
         .onChange(of: model.focusRequest) { linkFocused = true }
     }
@@ -308,35 +324,54 @@ struct DownloadView: View {
                      action: row.action, hover: row.action == nil ? nil : { model.selection = index })
     }
 
-    @ViewBuilder private var bar: some View {
-        switch model.phase {
-        case .editing, .failed:
-            SpotlightBar(symbol: model.trimmedLink.isEmpty ? nil : "link") {
-                // Links are a little smaller than titles so long ones fit.
-                SpotlightField(placeholder: "Paste a link to download", text: $model.link,
-                               size: model.trimmedLink.isEmpty ? Spot.barFont : 19, focused: $linkFocused,
-                               onSubmit: {})
-            } trailing: {
-                if case .failed = model.phase {
+    /// One capsule for every state; what's inside it cross-fades.
+    private func bar(panelBelow: Bool) -> some View {
+        SpotlightBar(symbol: barSymbol, panelBelow: panelBelow) {
+            ZStack(alignment: .leading) {
+                switch model.phase {
+                case .editing, .failed:
+                    // Links are a little smaller than titles so long ones fit.
+                    SpotlightField(placeholder: "Paste a link to download", text: $model.link,
+                                   size: model.trimmedLink.isEmpty ? Spot.barFont : 19, focused: $linkFocused, onSubmit: {})
+                        .spotlightTransition(.swap)
+                case .downloading(_, let title, _):
+                    SpotlightBarText(text: title ?? model.shortLink, size: title == nil ? 19 : Spot.barFont)
+                        .id("downloading-\(title ?? "")")
+                        .spotlightTransition(.swap)
+                case .done(let url):
+                    SpotlightBarText(text: DownloadProgress.title(fromFileName: url.lastPathComponent))
+                        .spotlightTransition(.swap)
+                }
+            }
+        } trailing: {
+            ZStack {
+                switch model.phase {
+                case .failed:
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 26))
                         .foregroundStyle(.secondary)
-                } else if model.validLink != nil {
-                    SpotlightBarButton(symbol: "arrow.down.circle.fill", help: "Download Video") { model.download(.video) }
+                        .spotlightTransition(.swap)
+                case .editing:
+                    if model.validLink != nil {
+                        SpotlightBarButton(symbol: "arrow.down.circle.fill", help: "Download Video") { model.download(.video) }
+                            .spotlightTransition(.swap)
+                    }
+                case .downloading(_, _, let fraction):
+                    SpotlightRing(fraction: fraction, cancel: model.cancel)
+                        .spotlightTransition(.swap)
+                case .done:
+                    SpotlightDoneMark()
+                        .spotlightTransition(.swap)
                 }
             }
-        case .downloading(let kind, let title, let fraction):
-            SpotlightBar(symbol: kind == .video ? "play.rectangle" : "photo", panelBelow: false) {
-                SpotlightBarText(text: title ?? model.shortLink, size: title == nil ? 19 : Spot.barFont)
-            } trailing: {
-                SpotlightRing(fraction: fraction, cancel: model.cancel)
-            }
-        case .done(let url):
-            SpotlightBar(symbol: DownloadModel.symbol(for: url)) {
-                SpotlightBarText(text: DownloadProgress.title(fromFileName: url.lastPathComponent))
-            } trailing: {
-                SpotlightDoneMark()
-            }
+        }
+    }
+
+    private var barSymbol: String? {
+        switch model.phase {
+        case .editing, .failed: model.trimmedLink.isEmpty ? nil : "link"
+        case .downloading(let kind, _, _): kind == .video ? "play.rectangle" : "photo"
+        case .done(let url): DownloadModel.symbol(for: url)
         }
     }
 }
