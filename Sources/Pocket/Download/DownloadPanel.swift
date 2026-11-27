@@ -88,7 +88,7 @@ final class DownloadModel: ObservableObject {
                 Row(symbol: "play.circle", title: "Open", action: { NSWorkspace.shared.open(url) }),
             ]
         case .failed(let message):
-            return [Row(symbol: "exclamationmark.triangle", title: "Try Again", detail: message, tint: .orange,
+            return [Row(symbol: "exclamationmark.triangle", title: "Try Again", detail: message,
                         action: { [weak self] in self.map { $0.download($0.lastKind) } })]
         case .editing:
             if trimmedLink.isEmpty {
@@ -318,9 +318,9 @@ struct DownloadView: View {
                                onSubmit: {})
             } trailing: {
                 if case .failed = model.phase {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.secondary)
                 } else if model.validLink != nil {
                     SpotlightBarButton(symbol: "arrow.down.circle.fill", help: "Download Video") { model.download(.video) }
                 }

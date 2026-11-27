@@ -110,7 +110,7 @@ struct SpeedTestView: View {
             if !model.running {
                 SpotlightList {
                     if let error = model.errorMessage {
-                        SpotlightRow(symbol: "exclamationmark.triangle", title: error, tint: .orange)
+                        SpotlightRow(symbol: "exclamationmark.triangle", title: error)
                     } else if let result = model.result {
                         SpotlightRow(symbol: "timer", title: result.idleLatencyMs.map { "Ping \(Int($0.rounded())) ms" } ?? "Ping –",
                                      detail: result.rating.map { "Responsiveness \($0.capitalized)" })

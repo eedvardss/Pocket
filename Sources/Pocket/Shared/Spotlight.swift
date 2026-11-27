@@ -154,12 +154,6 @@ private struct SpotlightShadow<S: SwiftUI.Shape>: View {
 }
 
 extension View {
-    /// Glass for a toolbar floating over a window's own content (a canvas or a page): the same tint, rim and
-    /// shadow as Spotlight glass, over a blur of what's in the window under it.
-    func spotlightToolbarSurface() -> some View {
-        pocketGlass(in: Capsule())
-    }
-
     /// Spotlight glass. Bars are darker than panels and lighten toward the bottom edge, as in Spotlight.
     func spotlightSurface(cornerRadius: CGFloat, darkTint: (top: Double, bottom: Double) = (0.48, 0.36),
                           depth: SpotlightSurface.Depth = .deep) -> some View {
@@ -325,11 +319,15 @@ struct SpotlightBarButton: View {
 
 /// A finished mark for the bar.
 struct SpotlightDoneMark: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
+        // Monochrome, like the bar's other round controls.
         Image(systemName: "checkmark.circle.fill")
             .font(.system(size: 30, weight: .regular))
             .symbolRenderingMode(.palette)
-            .foregroundStyle(Color.white, Color.green)
+            .foregroundStyle(scheme == .dark ? Color.black.opacity(0.85) : Color.white,
+                             scheme == .dark ? Color.white : Color.black.opacity(0.85))
     }
 }
 
@@ -736,7 +734,8 @@ struct SpotlightItems: View {
                 if let icon = item.icon {
                     icon
                 } else if let image = item.image {
-                    Image(nsImage: image).resizable().frame(width: 28, height: 28)
+                    // An app's icon, at the optical size of the symbols in the other rows.
+                    Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).frame(width: 28)
                 } else {
                     SpotlightSymbol(name: item.symbol, tint: item.tint)
                 }

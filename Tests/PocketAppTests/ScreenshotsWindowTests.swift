@@ -53,8 +53,9 @@ final class ScreenshotsWindowTests: XCTestCase {
         try await render(ScreenshotsView(library: library, quickLook: { _ in }), "2 earlier screenshots")
 
         library.indexExisting()
-        try await waitUntil { library.totalCount == 3 && library.indexing == nil }
+        try await waitUntil { library.totalCount == 3 && library.indexing == nil && library.unindexedCount == 0 }
         XCTAssertEqual(library.totalCount, 3)
+        XCTAssertEqual(library.unindexedCount, 0, "nothing is left over from before once they're all read")
         let names = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("shots").path).sorted()
         XCTAssertEqual(names.filter { $0.hasPrefix("Screenshot ") }.count, 3, "existing screenshots keep their names")
         XCTAssertEqual(Set(library.entries.compactMap(\.suggestedName)),
@@ -99,7 +100,10 @@ final class ScreenshotsWindowTests: XCTestCase {
     private func render(_ view: ScreenshotsView, _ name: String, light: Bool = false) async throws {
         try await Task.sleep(for: .milliseconds(300))
         let library = view.library
-        for entry in library.entries { _ = await ThumbnailCache.shared.image(for: entry.url, size: CGSize(width: 96, height: 64)) }
+        for entry in library.entries {
+            let thumbnail = await ThumbnailCache.shared.image(for: entry.url, size: CGSize(width: 96, height: 64))
+            XCTAssertNotNil(thumbnail, "the window's own thumbnail path makes a thumbnail for \(entry.fileName)")
+        }
         XCTAssertEqual(SpotlightRendering.size(view).width, Spot.width, accuracy: 0.5, name)
         guard let folder = try SpotlightRendering.folder("Screenshots") else { return }
         for dark in light ? [true, false] : [true] {
@@ -116,26 +120,52 @@ final class ScreenshotsWindowTests: XCTestCase {
     }
 }
 
-/// A fake screenshot image with a title bar and lines of text (no real screenshots are used).
+/// A fake screenshot of an app window: title bar with traffic lights, a coloured sidebar or header, and
+/// lines of text large enough to read (no real screenshots are used). The look depends on the app title.
 enum SyntheticScreenshotImage {
     static func png(title: String?, lines: [String]) -> Data {
         let size = CGSize(width: 1200, height: 760)
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let dark = title == "Docker"
+        let accent: NSColor = switch title {
+        case "Xcode": NSColor(calibratedRed: 0.16, green: 0.45, blue: 0.95, alpha: 1)
+        case "Calendar": NSColor(calibratedRed: 0.93, green: 0.27, blue: 0.24, alpha: 1)
+        case "Docker": NSColor(calibratedRed: 0.11, green: 0.55, blue: 0.93, alpha: 1)
+        default: NSColor(calibratedRed: 0.96, green: 0.55, blue: 0.13, alpha: 1)
+        }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSColor.white.setFill()
+        (dark ? NSColor(white: 0.13, alpha: 1) : NSColor.white).setFill()
         NSRect(origin: .zero, size: size).fill()
-        var y = size.height - 30
+        // Title bar, its title where an app's name sits (the naming reads it from there).
+        (dark ? NSColor(white: 0.2, alpha: 1) : NSColor(white: 0.92, alpha: 1)).setFill()
+        NSRect(x: 0, y: size.height - 52, width: size.width, height: 52).fill()
         if let title {
-            NSColor(white: 0.92, alpha: 1).setFill()
-            NSRect(x: 0, y: size.height - 52, width: size.width, height: 52).fill()
-            (title as NSString).draw(at: NSPoint(x: 90, y: size.height - 36), withAttributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold)])
-            y = size.height - 110
+            (title as NSString).draw(at: NSPoint(x: 90, y: size.height - 36),
+                                     withAttributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold),
+                                                      .foregroundColor: dark ? NSColor.white : NSColor.black])
         }
-        for line in lines {
-            (line as NSString).draw(at: NSPoint(x: 60, y: y), withAttributes: [.font: NSFont.systemFont(ofSize: 26)])
-            y -= 48
+        // A sidebar of coloured items, and an accent header over the content.
+        (dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.96, alpha: 1)).setFill()
+        NSRect(x: 0, y: 0, width: 220, height: size.height - 52).fill()
+        for row in 0..<7 {
+            (row == 1 ? accent : (dark ? NSColor(white: 0.3, alpha: 1) : NSColor(white: 0.82, alpha: 1))).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 20, y: Int(size.height) - 110 - row * 54, width: 180, height: 34), xRadius: 8, yRadius: 8).fill()
+        }
+        accent.withAlphaComponent(dark ? 0.35 : 0.15).setFill()
+        NSRect(x: 220, y: size.height - 132, width: size.width - 220, height: 80).fill()
+        var y = size.height - 112
+        for (index, line) in lines.enumerated() {
+            (line as NSString).draw(at: NSPoint(x: 260, y: y), withAttributes: [
+                .font: NSFont.systemFont(ofSize: index == 0 ? 30 : 26, weight: index == 0 ? .bold : .regular),
+                .foregroundColor: dark ? NSColor.white : NSColor.black])
+            y -= index == 0 ? 90 : 50
+        }
+        // Some content blocks below the text.
+        for block in 0..<3 {
+            (dark ? NSColor(white: 0.22, alpha: 1) : NSColor(white: 0.9, alpha: 1)).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 260 + block * 300, y: 60, width: 270, height: 180), xRadius: 14, yRadius: 14).fill()
         }
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])!

@@ -80,10 +80,17 @@ enum SpotlightRendering {
         return renderer.cgImage.map { CGSize(width: CGFloat($0.width) / renderer.scale, height: CGFloat($0.height) / renderer.scale) } ?? .zero
     }
 
+    /// A 2x render as 8-bit sRGB. Without the conversion, content in a wider format (an app's icon) makes
+    /// ImageRenderer produce an extended-range image whose PNG looks washed out in viewers.
     static func image<V: View>(_ view: V) -> CGImage? {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
-        return renderer.cgImage
+        renderer.colorMode = .nonLinear
+        guard let image = renderer.cgImage, let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     /// What Spotlight's behind-window material does to the scene: a large blur and a little extra saturation.

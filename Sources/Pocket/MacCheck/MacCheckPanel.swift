@@ -24,8 +24,8 @@ final class MacCheckModel: ObservableObject {
     @Published private(set) var verdict: MacCheck.Verdict?
     @Published private(set) var startupItems: [MacCheck.StartupItem] = []
     @Published private(set) var space: SpaceState = .idle
-    /// Set by the view, which owns the row selection.
-    var keyHandler: (SpotlightKey) -> Bool = { _ in false }
+    /// The selected row; nil selects Check Again, so ↩ checks again rather than quitting an app.
+    @Published var selection: Int?
 
     /// How long to watch. Long enough to see sustained work, short enough to wait for.
     let sampleSeconds: Double
@@ -47,6 +47,7 @@ final class MacCheckModel: ObservableObject {
 
     func start() {
         guard phase != .sampling else { return }
+        selection = nil
         phase = .sampling
         progress = 0
         let seconds = sampleSeconds
@@ -94,6 +95,9 @@ final class MacCheckModel: ObservableObject {
     }
 
     #if DEBUG
+    /// Culprits shown as quittable in previews, whether or not they're running here.
+    var previewQuittable: Set<String>?
+
     /// Shows a finished check without sampling (tests and previews).
     func preview(_ snapshot: MacCheck.Snapshot, startup: [MacCheck.StartupItem] = [], space: SpaceState = .idle) {
         self.snapshot = snapshot
@@ -212,23 +216,28 @@ extension MacCheckModel {
     var items: [SpotlightItem] {
         guard phase == .done, let snapshot else {
             if case .failed(let message) = phase {
-                return [SpotlightItem(id: "error", symbol: "exclamationmark.triangle", title: message, tint: .orange),
+                return [SpotlightItem(id: "error", symbol: "exclamationmark.triangle", title: message),
                         SpotlightItem(id: "again", symbol: "arrow.clockwise", title: "Check Again", action: { [weak self] in self?.start() })]
             }
             return phase == .idle ? [SpotlightItem(id: "check", symbol: "stethoscope", title: "Check", action: { [weak self] in self?.start() })] : []
         }
         var items: [SpotlightItem] = []
         for (index, culprit) in snapshot.topCulprits.enumerated() {
-            let canQuit = runningApp(for: culprit) != nil
+            let canQuit = canQuit(culprit)
             items.append(SpotlightItem(
                 id: "culprit-\(culprit.id)", symbol: culprit.kind == .tool ? "terminal" : "gearshape.2",
-                image: culprit.bundlePath.map { NSWorkspace.shared.icon(forFile: $0) }, title: culprit.name,
-                detail: CheckFormat.cores(culprit.cores), section: index == 0 ? "Busiest" : nil, verb: canQuit ? "Quit" : nil,
-                action: canQuit ? { [weak self] in self?.quit(culprit) } : nil))
+                // Ordinary apps show their own icon; services and tools a symbol.
+                image: culprit.kind == .app ? culprit.bundlePath.map { NSWorkspace.shared.icon(forFile: $0) } : nil,
+                title: culprit.name, detail: CheckFormat.cores(culprit.cores), section: index == 0 ? "Busiest" : nil,
+                verb: canQuit ? "Quit" : nil, action: canQuit ? { [weak self] in self?.quit(culprit) } : nil))
         }
         items.append(SpotlightItem(id: "again", symbol: "arrow.clockwise", title: "Check Again", separatorAbove: !items.isEmpty,
                                    action: { [weak self] in self?.start() }))
-        items.append(contentsOf: bigStuffItems(disk: snapshot.disk))
+        if case .idle = space {
+            items.append(SpotlightItem(id: "bigstuff", symbol: "internaldrive", title: "Find Big Stuff",
+                                       detail: snapshot.disk.map { "\(CheckFormat.bytes($0.availableBytes)) free" },
+                                       action: { [weak self] in self?.findBigStuff() }))
+        }
         let helpers = startupItems.count
         items.append(SpotlightItem(id: "startup", symbol: "power", title: "Starts by Itself",
                                    detail: helpers == 0 ? "nothing extra" : helpers == 1 ? "1 helper" : "\(helpers) helpers",
@@ -240,25 +249,29 @@ extension MacCheckModel {
         items.append(SpotlightItem(id: "activity", symbol: "chart.bar.xaxis", title: "Activity Monitor", action: {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
         }))
+        items.append(contentsOf: bigStuffItems(disk: snapshot.disk))
         return items
     }
 
+    /// The big folders, under their own heading, once Find Big Stuff has been chosen.
     private func bigStuffItems(disk: MacCheck.Disk?) -> [SpotlightItem] {
-        let free = disk.map { "\(CheckFormat.bytes($0.availableBytes)) free" }
-        let found: [MacCheck.SpaceItem]
+        let free = disk.map { " · \(CheckFormat.bytes($0.availableBytes)) free" } ?? ""
         switch space {
         case .idle:
-            return [SpotlightItem(id: "bigstuff", symbol: "internaldrive", title: "Find Big Stuff", detail: free,
-                                  tint: (disk?.freeFraction ?? 1) < 0.1 ? .orange : nil, action: { [weak self] in self?.findBigStuff() })]
-        case .measuring(let items, let total):
-            found = items
-            return [SpotlightItem(id: "bigstuff", symbol: "internaldrive", title: "Measuring Folders",
-                                  detail: "\(items.count) of \(total)")] + spaceItems(found)
-        case .done(let items):
-            found = items
+            return []
+        case .measuring(let found, let total):
             let rows = spaceItems(found)
-            return [SpotlightItem(id: "bigstuff", symbol: "internaldrive", title: rows.isEmpty ? "Nothing Big Found" : "Big Stuff",
-                                  detail: free)] + rows
+            let heading = "Big Stuff · measuring \(found.count) of \(total)"
+            guard !rows.isEmpty else {
+                return [SpotlightItem(id: "bigstuff-wait", symbol: "internaldrive", title: "Measuring folders…", section: heading)]
+            }
+            return rows.enumerated().map { index, row in var row = row; if index == 0 { row.section = heading }; return row }
+        case .done(let found):
+            let rows = spaceItems(found)
+            guard !rows.isEmpty else {
+                return [SpotlightItem(id: "bigstuff-none", symbol: "internaldrive", title: "Nothing big found", section: "Big Stuff" + free)]
+            }
+            return rows.enumerated().map { index, row in var row = row; if index == 0 { row.section = "Big Stuff" + free }; return row }
         }
     }
 
@@ -266,8 +279,33 @@ extension MacCheckModel {
         items.filter { $0.bytes >= 50_000_000 || $0.status == .noAccess }.prefix(8).map { item in
             SpotlightItem(id: "space-\(item.url.path)", symbol: "folder", title: item.name,
                           detail: item.status == .noAccess ? "needs Full Disk Access" : (item.status == .partial ? "≥ " : "") + CheckFormat.bytes(item.bytes),
-                          tint: item.bytes > 10_000_000_000 ? .orange : nil, action: { Dialogs.reveal([item.url]) })
+                          action: { Dialogs.reveal([item.url]) })
         }
+    }
+
+    /// The selected row: what was chosen, or Check Again.
+    var effectiveSelection: Int {
+        let items = items
+        if let selection, items.indices.contains(selection), items[selection].action != nil { return selection }
+        return items.firstIndex { $0.id == "again" || $0.id == "check" } ?? items.firstActionable
+    }
+
+    func handle(_ key: SpotlightKey) -> Bool {
+        if key == .command("."), isSampling {
+            cancel()
+            return true
+        }
+        var selected = effectiveSelection
+        let used = items.handle(key, selection: &selected)
+        if used { selection = selected }
+        return used
+    }
+
+    private func canQuit(_ culprit: MacCheck.Culprit) -> Bool {
+        #if DEBUG
+        if let previewQuittable { return previewQuittable.contains(culprit.id) }
+        #endif
+        return runningApp(for: culprit) != nil
     }
 
     var symbol: String {
@@ -279,16 +317,6 @@ extension MacCheckModel {
         case .memory: return "memorychip"
         case .disk: return "internaldrive"
         case .battery: return "battery.50percent"
-        }
-    }
-
-    var tint: Color? {
-        guard !isSampling, phase == .done else { return nil }
-        switch verdict?.tone {
-        case .good: return .green
-        case .note: return .blue
-        case .warning: return .orange
-        case nil: return nil
         }
     }
 
@@ -307,51 +335,25 @@ extension MacCheckModel {
 /// Mac Check as Spotlight: the verdict in the bar, the busiest programs and what to do next below.
 struct MacCheckView: View {
     @ObservedObject var model: MacCheckModel
-    @State private var selection = 0
 
     var body: some View {
         let items = model.items
         VStack(spacing: Spot.gap) {
-            SpotlightBar(symbol: model.symbol, symbolTint: model.tint, panelBelow: !items.isEmpty) {
+            SpotlightBar(symbol: model.symbol, panelBelow: !items.isEmpty) {
                 Text(model.headline)
-                    .font(.system(size: 20))
+                    .font(.system(size: Spot.barFont))
                     .lineLimit(2)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
             } trailing: {
                 if model.isSampling { SpotlightRing(fraction: model.progress, cancel: model.cancel) }
             }
             if !items.isEmpty {
-                SpotlightList { SpotlightItems(items: items, selection: $selection) }
+                SpotlightList {
+                    SpotlightItems(items: items, selection: Binding(get: { model.effectiveSelection }, set: { model.selection = $0 }))
+                }
             }
         }
-        .animation(.snappy(duration: 0.3), value: model.phase)
-        .onChange(of: model.phase) { selectCheckAgain() }
-        .onAppear(perform: selectCheckAgain)
-        .background(MacCheckKeys(model: model, selection: $selection))
-    }
-
-    /// ↩ checks again, rather than quitting the busiest app.
-    private func selectCheckAgain() {
-        let items = model.items
-        selection = items.firstIndex { $0.id == "again" || $0.id == "check" } ?? items.firstActionable
-    }
-}
-
-/// Hands the window's key presses to the rows (the selection lives in the view).
-private struct MacCheckKeys: View {
-    @ObservedObject var model: MacCheckModel
-    @Binding var selection: Int
-
-    var body: some View {
-        Color.clear.onAppear { model.keyHandler = { key in
-            if key == .command("."), model.isSampling { model.cancel(); return true }
-            var selected = selection
-            let used = model.items.handle(key, selection: &selected)
-            selection = selected
-            return used
-        } }
     }
 }
 
@@ -363,7 +365,7 @@ final class MacCheckPanel: SpotlightPanel {
     init() {
         // Results stay up while you go and quit things elsewhere.
         super.init(MacCheckView(model: model), closesWhenInactive: false)
-        onKey = { [weak self] key in self?.model.keyHandler(key) ?? false }
+        onKey = { [weak self] key in self?.model.handle(key) ?? false }
         onClose = { [weak self] in self?.model.cancel() }
     }
 

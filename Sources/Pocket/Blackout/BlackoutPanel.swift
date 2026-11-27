@@ -75,6 +75,10 @@ struct RedactionSurface: NSViewRepresentable {
 
     func makeNSView(context: Context) -> BlackoutCanvas {
         let canvas = BlackoutCanvas()
+        canvas.wantsLayer = true
+        canvas.layer?.cornerRadius = 12
+        canvas.layer?.cornerCurve = .continuous
+        canvas.layer?.masksToBounds = true
         canvas.setAccessibilityLabel("Document. Draw rectangles to redact.")
         return canvas
     }
@@ -127,26 +131,33 @@ struct BlackoutChooserView: View {
     }
 }
 
-/// The open document with a floating toolbar below it.
+/// The open document in a frame of Spotlight glass, its tools along the bottom.
 struct BlackoutView: View {
     @ObservedObject var model: BlackoutModel
-    static let toolbarHeight: CGFloat = 64
+    static let toolbarHeight: CGFloat = 60
+    /// Glass around the page.
+    static let margin: CGFloat = 14
 
     var body: some View {
         VStack(spacing: 0) {
-            RedactionSurface(model: model)
-                .allowsHitTesting(!model.busy)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            page
+                .padding([.horizontal, .top], Self.margin)
             BlackoutToolbar(model: model)
                 .frame(height: Self.toolbarHeight)
         }
         .frame(minWidth: BlackoutPanel.loadedMinimumSize.width, minHeight: BlackoutPanel.loadedMinimumSize.height)
-        .background(Color(nsColor: .underPageBackgroundColor))
+        .spotlightSurface(cornerRadius: Spot.panelRadius, depth: .tight)
+    }
+
+    @ViewBuilder private var page: some View {
+        RedactionSurface(model: model)
+            .allowsHitTesting(!model.busy)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
 }
 
-/// One glass capsule: open, pages, undo, save. Icons only; their shortcuts are in the help tags.
+/// Open, pages, undo, save, on the frame's glass. Icons only; their shortcuts are in the help tags.
 struct BlackoutToolbar: View {
     @ObservedObject var model: BlackoutModel
 
@@ -179,7 +190,6 @@ struct BlackoutToolbar: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 46)
-        .spotlightToolbarSurface()
         .disabled(model.busy)
     }
 
@@ -244,6 +254,9 @@ final class BlackoutPanel: Panel {
         window?.titleVisibility = .hidden
         window?.titlebarAppearsTransparent = true
         window?.styleMask.insert(.fullSizeContentView)
+        // Only the glass frame shows; the window around it is clear.
+        window?.isOpaque = false
+        window?.backgroundColor = .clear
         window?.isMovableByWindowBackground = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window?.standardWindowButton(button)?.isHidden = true
@@ -274,12 +287,12 @@ final class BlackoutPanel: Panel {
     /// Resizes the window around the page, up to 80% of the screen, and shows it in place of the chooser.
     private func fit(pageSize: NSSize) {
         guard let window, let screen = window.screen ?? NSScreen.main else { return }
-        let toolbarHeight = BlackoutView.toolbarHeight
+        let toolbarHeight = BlackoutView.toolbarHeight, margin = BlackoutView.margin
         let visible = screen.visibleFrame
         let scale = min(1, min(visible.width * 0.8 / pageSize.width, (visible.height * 0.8 - 90) / pageSize.height))
         window.setContentSize(NSSize(
-            width: max(Self.loadedMinimumSize.width, pageSize.width * scale),
-            height: pageSize.height * scale + toolbarHeight
+            width: max(Self.loadedMinimumSize.width, pageSize.width * scale + margin * 2),
+            height: pageSize.height * scale + margin + toolbarHeight
         ))
         window.center()
         guard showing else { return }

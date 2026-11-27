@@ -50,15 +50,34 @@ final class MacCheckSnapshots: XCTestCase {
         XCTAssertNil(items[1].action, "system services are information only")
         XCTAssertEqual(items.dropFirst(3).map(\.title), ["Check Again", "Find Big Stuff", "Starts by Itself", "Activity Monitor"])
         XCTAssertEqual(items.first { $0.id == "startup" }?.detail, "9 helpers")
-        XCTAssertEqual(model.tint, .orange)
+        XCTAssertTrue(items.allSatisfy { $0.tint == nil }, "monochrome")
+        XCTAssertNotNil(items[0].image, "an app shows its own icon")
+        XCTAssertNil(items[1].image, "a service shows a symbol")
+    }
+
+    func testQuittableAppsSayQuitAndCheckAgainStaysSelected() {
+        let model = MacCheckModel()
+        model.previewQuittable = [Self.busy.culprits[0].id]
+        model.preview(Self.busy, startup: Self.startup)
+        let items = model.items
+        XCTAssertEqual(model.effectiveSelection, items.firstIndex { $0.id == "again" })
+        XCTAssertEqual(items.hint(0, selection: model.effectiveSelection), "Quit  ⌘1")
+        XCTAssertEqual(items.hint(0, selection: 0), "Quit  ↩")
+        XCTAssertTrue(model.handle(.down))
+        XCTAssertEqual(items[model.effectiveSelection].id, "bigstuff")
+        XCTAssertTrue(model.handle(.up))
+        XCTAssertTrue(model.handle(.up))
+        XCTAssertEqual(model.effectiveSelection, 0, "up from Check Again reaches the quittable app, skipping services")
     }
 
     func testBigStuffListsUnderFindBigStuff() {
         let model = MacCheckModel()
         model.preview(Self.calm, space: .done(Self.space))
-        let titles = model.items.map(\.title)
-        let start = try! XCTUnwrap(titles.firstIndex(of: "Big Stuff"))
-        XCTAssertEqual(Array(titles[(start + 1)...].prefix(5)), ["Applications", "Xcode build files", "iPhone simulators", "App caches", "Trash"])
+        let items = model.items
+        XCTAssertNil(items.first { $0.id == "bigstuff" }, "Find Big Stuff makes way for its results")
+        let start = try! XCTUnwrap(items.firstIndex { $0.section?.hasPrefix("Big Stuff") == true })
+        XCTAssertEqual(items[start].section, "Big Stuff · 700 GB free")
+        XCTAssertEqual(items[start...].prefix(5).map(\.title), ["Applications", "Xcode build files", "iPhone simulators", "App caches", "Trash"])
         XCTAssertEqual(model.items.first { $0.title == "Trash" }?.detail, "needs Full Disk Access")
         XCTAssertEqual(model.items.first { $0.title == "Applications" }?.detail?.hasPrefix("≥ "), true)
     }
@@ -100,13 +119,17 @@ final class MacCheckSnapshots: XCTestCase {
         measuring.preview(Self.calm, space: .measuring(Array(Self.space.prefix(2)), total: 12))
         let space = MacCheckModel()
         space.preview(Self.busy, startup: Self.startup, space: .done(Self.space))
+        // Shown as they'd be with Xcode running: its own icon and Quit.
+        for model in [busy, space] {
+            model.previewQuittable = [Self.busy.culprits[0].id]
+        }
         try SpotlightRendering.renderTool("Mac Check", states: [
             ("1 checking", false, AnyView(MacCheckView(model: sampling))),
             ("2 busy", true, AnyView(MacCheckView(model: busy))),
             ("3 calm", false, AnyView(MacCheckView(model: calm))),
             ("4 measuring folders", false, AnyView(MacCheckView(model: measuring))),
             ("5 big stuff", false, AnyView(MacCheckView(model: space))),
-        ], canvas: CGSize(width: 960, height: 900), top: 50)
+        ], canvas: CGSize(width: 960, height: 980))
     }
 
     func testQuitIsOfferedOnlyForOrdinaryApps() throws {

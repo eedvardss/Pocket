@@ -196,6 +196,9 @@ final class ScreenshotLibrary: ObservableObject {
             guard let self else { return }
             changeScheduled = false
             refresh()
+            // A screenshot read by the folder watcher is no longer one "from before": without this the
+            // count could stay stale when the watcher finished a file after Read Existing had counted.
+            Task { await self.refreshCounts() }
         }
     }
 

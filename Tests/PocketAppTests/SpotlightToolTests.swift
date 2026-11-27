@@ -89,10 +89,20 @@ final class SpotlightToolTests: XCTestCase {
         let model = ConvertModel()
         XCTAssertTrue(model.suggestions.isEmpty, "nothing to offer before a file is chosen")
         model.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
-        XCTAssertEqual(model.suggestions, ["png", "jpg", "pdf", "mp4", "mp3"])
+        XCTAssertEqual(model.suggestions, ["mp4", "gif", "mp3"], "a video becomes video, a GIF or sound; not itself")
         model.format = "m"
-        XCTAssertEqual(model.suggestions.first, "m4a")
+        XCTAssertEqual(Array(model.suggestions.prefix(2)), ["mp4", "mp3"], "what suits a video comes first")
         XCTAssertTrue(model.suggestions.allSatisfy { $0.contains("m") })
+        model.format = "g"
+        XCTAssertEqual(model.suggestions.first, "gif")
+        XCTAssertFalse(model.suggestions.contains("jpg"), "typing searches only what a video can become")
+        XCTAssertFalse(model.suggestions.contains("png"))
+        model.format = ""
+        model.file = URL(fileURLWithPath: "/tmp/photo.heic")
+        XCTAssertEqual(model.suggestions, ["png", "jpg", "pdf"])
+        model.file = URL(fileURLWithPath: "/tmp/voice memo.m4a")
+        XCTAssertEqual(model.suggestions.first, "mp3")
+        model.file = URL(fileURLWithPath: "/tmp/Holiday clip.mov")
         model.format = ".GIF"
         XCTAssertEqual(model.suggestions.first, "gif")
         model.format = "xyz"
@@ -183,32 +193,34 @@ final class SpotlightToolTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         while loaded.image == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         loaded.setBoxes([CGRect(x: 0.12, y: 0.2, width: 0.5, height: 0.05)])
-        let page = ZStack {
-            Color(white: 0.16)
-            VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    Color.white
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Invoice 2026-114").font(.system(size: 22, weight: .bold))
-                        Text("Bill to").foregroundStyle(.secondary)
-                        Rectangle().fill(.black).frame(width: 260, height: 18)
-                        Text("Garden supplies, 3 items")
-                        Text("Total due 128.40")
-                    }
-                    .foregroundStyle(.black)
-                    .padding(36)
+        // The real window's frame and toolbar around a drawn page (the page view itself is AppKit, which
+        // can't be drawn offscreen).
+        let page = VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Color.white
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Invoice 2026-114").font(.system(size: 24, weight: .bold))
+                    Text("Bill to").foregroundStyle(.gray)
+                    Rectangle().fill(.black).frame(width: 260, height: 18)
+                    Text("Garden supplies, 3 items")
+                    Text("Seeds, compost and a watering can")
+                    Spacer().frame(height: 8)
+                    Text("Total due 128.40").font(.system(size: 15, weight: .semibold))
                 }
-                .frame(width: 420, height: 440)
-                .padding(.top, 24)
-                BlackoutToolbar(model: loaded).frame(height: BlackoutView.toolbarHeight)
+                .font(.system(size: 14))
+                .foregroundStyle(.black)
+                .padding(40)
             }
+            .frame(width: 440, height: 480)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding([.horizontal, .top], BlackoutView.margin)
+            BlackoutToolbar(model: loaded).frame(height: BlackoutView.toolbarHeight)
         }
-        .frame(width: 640, height: 540)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .spotlightSurface(cornerRadius: Spot.panelRadius, depth: .tight)
         try SpotlightRendering.renderTool("Blackout", states: [
             ("1 choose", true, AnyView(BlackoutChooserView(model: chooser))),
-            ("2 document open", false, AnyView(page)),
-        ], top: 70)
+            ("2 document open", true, AnyView(page)),
+        ], canvas: CGSize(width: 960, height: 760))
     }
 }
 

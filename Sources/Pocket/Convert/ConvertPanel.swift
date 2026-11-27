@@ -2,6 +2,7 @@ import Cocoa
 import PocketCore
 import PocketWeb
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class ConvertModel: ObservableObject {
@@ -32,19 +33,50 @@ final class ConvertModel: ObservableObject {
         }
     }
 
-    /// Formats people convert to most, offered before anything is typed.
-    static let common = ["png", "jpg", "pdf", "mp4", "mp3"]
+    /// What a file can sensibly become, most wanted first, by what kind of file it is.
+    static func common(for file: URL) -> [String] {
+        let type = UTType(filenameExtension: file.pathExtension.lowercased())
+        if type?.conforms(to: .movie) == true || NativeConverter.videoExtensions.contains(file.pathExtension.lowercased()) {
+            return ["mp4", "mov", "gif", "mp3"]
+        }
+        if type?.conforms(to: .audio) == true || NativeConverter.audioExtensions.contains(file.pathExtension.lowercased()) {
+            return ["mp3", "m4a", "wav", "flac"]
+        }
+        if type?.conforms(to: .pdf) == true { return ["png", "jpg", "txt"] }
+        if type?.conforms(to: .image) == true { return ["png", "jpg", "heic", "pdf"] }
+        if type?.conforms(to: .text) == true || type?.conforms(to: .compositeContent) == true { return ["pdf", "txt", "html", "docx"] }
+        return []
+    }
 
-    /// The formats to offer for what's typed: what it starts with first, then what contains it. Something
+    /// The formats a file can turn into at all: a video into video, sound or GIF; sound into sound; an
+    /// image into images or PDF. Anything else may become anything the converter knows.
+    static func compatible(with file: URL, among formats: [String]) -> [String] {
+        let ext = file.pathExtension.lowercased()
+        let type = UTType(filenameExtension: ext)
+        let video = NativeConverter.videoExtensions, audio = NativeConverter.audioExtensions
+        let images: Set<String> = ["png", "jpg", "jpeg", "heic", "avif", "tiff", "gif", "bmp", "ico", "webp", "pdf"]
+        if type?.conforms(to: .movie) == true || video.contains(ext) {
+            return formats.filter { video.contains($0) || audio.contains($0) || $0 == "gif" }
+        }
+        if type?.conforms(to: .audio) == true || audio.contains(ext) { return formats.filter { audio.contains($0) } }
+        if type?.conforms(to: .image) == true { return formats.filter { images.contains($0) } }
+        return formats
+    }
+
+    /// The formats to offer for what's typed: before typing, what suits the file; then the formats that
+    /// start with what's typed, then those that contain it, the ones that suit the file first. Something
     /// typed that matches nothing is still offered, as the converter may know it.
     var suggestions: [String] {
         guard let file, !busy else { return [] }
         let typed = format.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         let source = file.pathExtension.lowercased()
         let available = formats.filter { $0 != source }
-        guard !typed.isEmpty else { return Self.common.filter { available.contains($0) } }
-        let starts = available.filter { $0.hasPrefix(typed) }
-        let contains = available.filter { !$0.hasPrefix(typed) && $0.contains(typed) }
+        let suited = Self.common(for: file).filter { available.contains($0) && $0 != source }
+        guard !typed.isEmpty else { return suited }
+        let compatible = Self.compatible(with: file, among: available)
+        let ranked = suited + compatible.filter { !suited.contains($0) }
+        let starts = ranked.filter { $0.hasPrefix(typed) }
+        let contains = ranked.filter { !$0.hasPrefix(typed) && $0.contains(typed) }
         let matches = Array((starts + contains).prefix(5))
         return matches.isEmpty ? [typed] : matches
     }
