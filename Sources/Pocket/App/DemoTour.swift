@@ -2,7 +2,7 @@
 import Cocoa
 
 /// `Pocket --demo-tour` (debug builds only) walks through Mac Check by itself for a screen
-/// recording: it opens the menu bar menu, opens Mac Check, shows the details, runs
+/// recording: it opens the menu bar panel, opens Mac Check, runs
 /// Find Big Stuff, then closes and quits. A plain backdrop hides other windows and the desktop,
 /// and folders in the home folder are left out of Find Big Stuff so no personal names show.
 /// If POCKET_DEMO_DONE_FILE is set, that file is created when the tour has finished.
@@ -16,12 +16,10 @@ enum DemoTour {
         Task { @MainActor in
             // Time for a screen recording to start.
             try? await Task.sleep(for: .seconds(3))
-            // Open the real menu; close it after a moment and choose Mac Check, as a click would.
-            let close = Timer(timeInterval: 2.2, repeats: false) { _ in
-                MainActor.assumeIsolated { app.statusItem.menu?.cancelTracking() }
-            }
-            RunLoop.main.add(close, forMode: .common)
+            // Open Pocket's panel from the menu bar icon, then choose Mac Check, as a click would.
             app.statusItem.button?.performClick(nil)
+            try? await Task.sleep(for: .seconds(2.2))
+            app.toggleLauncher()
             app.macCheck()
 
             guard let panel = NSApp.windows.compactMap({ $0.windowController as? MacCheckPanel }).first else { return }
@@ -30,8 +28,6 @@ enum DemoTour {
             model.includeHomeFolders = false
             while model.phase != .done { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .seconds(4))
-            model.showDetails = true
-            try? await Task.sleep(for: .seconds(3))
             model.findBigStuff()
             while model.isMeasuringSpace { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .seconds(5))

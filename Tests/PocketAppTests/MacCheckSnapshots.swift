@@ -4,7 +4,7 @@ import XCTest
 @testable import Pocket
 import PocketCore
 
-/// Renders the Mac Check window in its main states and checks it fits. Set POCKET_RENDER_OUT to save PNGs.
+/// Mac Check's rows in its main states, that it fits, and its design renders (offscreen, POCKET_DESIGN_OUT).
 @MainActor
 final class MacCheckSnapshots: XCTestCase {
     static let busy = MacCheck.Snapshot(
@@ -41,70 +41,72 @@ final class MacCheckSnapshots: XCTestCase {
         .init(name: "Trash", url: URL(fileURLWithPath: "/tmp/d"), bytes: 0, status: .noAccess),
     ]
 
-    private func render(_ model: MacCheckModel, _ name: String, dark: Bool) throws {
-        let view = MacCheckView(model: model)
-            .environment(\.colorScheme, dark ? .dark : .light)
-            .background(dark ? Color(white: 0.12) : Color(white: 0.96))
-        // Let the details measure themselves.
-        let hosting = NSHostingView(rootView: view)
-        hosting.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        let size = hosting.fittingSize
-        XCTAssertGreaterThan(size.height, 150)
-        guard let folder = ProcessInfo.processInfo.environment["POCKET_RENDER_OUT"] else { return }
-        hosting.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-        hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        try rep.representation(using: .png, properties: [:])?
-            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("maccheck-\(name)-\(dark ? "dark" : "light").png"))
+    func testRowsForABusyMac() {
+        let model = MacCheckModel()
+        model.preview(Self.busy, startup: Self.startup)
+        let items = model.items
+        XCTAssertEqual(items.prefix(3).map(\.title), ["Xcode", "Spotlight", "Node.js"])
+        XCTAssertEqual(items.first?.section, "Busiest")
+        XCTAssertNil(items[1].action, "system services are information only")
+        XCTAssertEqual(items.dropFirst(3).map(\.title), ["Check Again", "Find Big Stuff", "Starts by Itself", "Activity Monitor"])
+        XCTAssertEqual(items.first { $0.id == "startup" }?.detail, "9 helpers")
+        XCTAssertEqual(model.tint, .orange)
     }
 
-    func testStates() throws {
-        for dark in [false, true] {
-            let sampling = MacCheckModel()
-            sampling.previewSampling(progress: 0.6)
-            try render(sampling, "sampling", dark: dark)
+    func testBigStuffListsUnderFindBigStuff() {
+        let model = MacCheckModel()
+        model.preview(Self.calm, space: .done(Self.space))
+        let titles = model.items.map(\.title)
+        let start = try! XCTUnwrap(titles.firstIndex(of: "Big Stuff"))
+        XCTAssertEqual(Array(titles[(start + 1)...].prefix(5)), ["Applications", "Xcode build files", "iPhone simulators", "App caches", "Trash"])
+        XCTAssertEqual(model.items.first { $0.title == "Trash" }?.detail, "needs Full Disk Access")
+        XCTAssertEqual(model.items.first { $0.title == "Applications" }?.detail?.hasPrefix("≥ "), true)
+    }
 
-            let busy = MacCheckModel()
-            busy.preview(Self.busy, startup: Self.startup)
-            try render(busy, "busy", dark: dark)
-
-            let calm = MacCheckModel()
-            calm.preview(Self.calm)
-            try render(calm, "calm", dark: dark)
-
-            let details = MacCheckModel()
-            details.preview(Self.busy, startup: Self.startup, space: .done(Self.space))
-            details.showDetails = true
-            try render(details, "details", dark: dark)
-        }
+    func testSamplingShowsOnlyTheBar() {
+        let model = MacCheckModel()
+        model.previewSampling(progress: 0.4)
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertEqual(model.headline, "Checking your Mac…")
     }
 
     func testFitsInEveryState() {
-        let width = MacCheckView.width
         func fits(_ model: MacCheckModel, _ name: String) {
-            let size = NSHostingController(rootView: MacCheckContent(model: model)).sizeThatFits(in: CGSize(width: width, height: 100_000))
-            XCTAssertLessThanOrEqual(size.width, width, "\(name) is too wide")
-            XCTAssertLessThanOrEqual(size.height, 720, "\(name) is too tall: \(size.height)pt")
+            let size = SpotlightRendering.size(MacCheckView(model: model))
+            XCTAssertEqual(size.width, Spot.width, accuracy: 0.5, "\(name) width")
+            XCTAssertLessThanOrEqual(size.height, 860, "\(name) is too tall: \(size.height)pt")
         }
         let sampling = MacCheckModel()
         sampling.previewSampling(progress: 0.3)
         fits(sampling, "sampling")
         let busy = MacCheckModel()
         busy.preview(Self.busy, startup: Self.startup, space: .done(Self.space))
-        fits(busy, "busy")
-        busy.showDetails = true
-        fits(busy, "details")
+        fits(busy, "busy with big stuff")
         let long = MacCheckModel()
         var snapshot = Self.busy
         snapshot.culprits[0].name = "An App With An Extraordinarily Long Name That Keeps Going"
         long.preview(snapshot)
         fits(long, "long name")
+    }
+
+    func testDesignRenders() throws {
+        let sampling = MacCheckModel()
+        sampling.previewSampling(progress: 0.6)
+        let busy = MacCheckModel()
+        busy.preview(Self.busy, startup: Self.startup)
+        let calm = MacCheckModel()
+        calm.preview(Self.calm)
+        let measuring = MacCheckModel()
+        measuring.preview(Self.calm, space: .measuring(Array(Self.space.prefix(2)), total: 12))
+        let space = MacCheckModel()
+        space.preview(Self.busy, startup: Self.startup, space: .done(Self.space))
+        try SpotlightRendering.renderTool("Mac Check", states: [
+            ("1 checking", false, AnyView(MacCheckView(model: sampling))),
+            ("2 busy", true, AnyView(MacCheckView(model: busy))),
+            ("3 calm", false, AnyView(MacCheckView(model: calm))),
+            ("4 measuring folders", false, AnyView(MacCheckView(model: measuring))),
+            ("5 big stuff", false, AnyView(MacCheckView(model: space))),
+        ], canvas: CGSize(width: 960, height: 900), top: 50)
     }
 
     func testQuitIsOfferedOnlyForOrdinaryApps() throws {

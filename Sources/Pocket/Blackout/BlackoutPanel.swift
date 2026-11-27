@@ -87,68 +87,120 @@ struct RedactionSurface: NSViewRepresentable {
     }
 }
 
+/// Before a document is open: a Spotlight bar and the two ways to bring one in.
+struct BlackoutChooserView: View {
+    @ObservedObject var model: BlackoutModel
+    var keys = SpotlightKeyRouter()
+    @State var selection = 0
+
+    var items: [SpotlightItem] {
+        [SpotlightItem(id: "open", symbol: "doc", title: "Open…", action: model.open),
+         SpotlightItem(id: "paste", symbol: "doc.on.clipboard", title: "Paste", detail: "an image, PDF or link", action: { model.paste() })]
+    }
+
+    private func handle(_ key: SpotlightKey) -> Bool {
+        switch key {
+        case .command("v"): model.paste()
+        case .command("o"): model.open()
+        default:
+            var selected = selection
+            let used = items.handle(key, selection: &selected)
+            selection = selected
+            return used
+        }
+        return true
+    }
+
+    var body: some View {
+        VStack(spacing: Spot.gap) {
+            SpotlightBar(symbol: "eye.slash") {
+                SpotlightBarText(text: "Black out a document or picture")
+                    .foregroundStyle(.secondary)
+            } trailing: {
+                if model.busy { SpotlightRing(fraction: nil) }
+            }
+            if !model.busy {
+                SpotlightList { SpotlightItems(items: items, selection: $selection) }
+            }
+        }
+        .onAppear { keys.handler = { handle($0) } }
+    }
+}
+
+/// The open document with a floating toolbar below it.
 struct BlackoutView: View {
+    @ObservedObject var model: BlackoutModel
+    static let toolbarHeight: CGFloat = 64
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RedactionSurface(model: model)
+                .allowsHitTesting(!model.busy)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BlackoutToolbar(model: model)
+                .frame(height: Self.toolbarHeight)
+        }
+        .frame(minWidth: BlackoutPanel.loadedMinimumSize.width, minHeight: BlackoutPanel.loadedMinimumSize.height)
+        .background(Color(nsColor: .underPageBackgroundColor))
+    }
+
+}
+
+/// One glass capsule: open, pages, undo, save. Icons only; their shortcuts are in the help tags.
+struct BlackoutToolbar: View {
     @ObservedObject var model: BlackoutModel
 
     var body: some View {
-        if model.image == nil {
-            ZStack {
-                if model.busy {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Open", action: model.open)
-                        .buttonStyle(.glass)
-                        .controlSize(.large)
-                }
-            }
-            .frame(minWidth: 280, maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-        } else {
-            VStack(spacing: 0) {
-                toolbar
-                RedactionSurface(model: model)
-                    .allowsHitTesting(!model.busy)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(minWidth: BlackoutPanel.loadedMinimumSize.width, minHeight: BlackoutPanel.loadedMinimumSize.height)
-        }
-    }
-
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            Button("Open", action: model.open)
+        HStack(spacing: 6) {
+            tool("doc", "Open another (⌘O)") { model.open() }
+                .keyboardShortcut("o", modifiers: .command)
             if model.pageCount > 1 {
-                Button { model.navigate(-1) } label: { Image(systemName: "chevron.left") }
+                Divider().frame(height: 20).padding(.horizontal, 4)
+                tool("chevron.left", "Previous page") { model.navigate(-1) }
                     .disabled(model.page == 0)
-                    .help("Previous page")
                 Text("\(model.page + 1) / \(model.pageCount)")
-                    .font(.system(size: 12))
+                    .font(.system(size: 14, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Button { model.navigate(1) } label: { Image(systemName: "chevron.right") }
+                tool("chevron.right", "Next page") { model.navigate(1) }
                     .disabled(model.page + 1 == model.pageCount)
-                    .help("Next page")
+                Divider().frame(height: 20).padding(.horizontal, 4)
             }
-            Spacer(minLength: 8)
-            if model.busy {
-                ProgressView().controlSize(.small)
-            }
-            Button(action: model.undo) { Image(systemName: "arrow.uturn.backward") }
+            tool("arrow.uturn.backward", "Undo (⌘Z)") { model.undo() }
+                .keyboardShortcut("z", modifiers: .command)
                 .disabled(model.currentBoxes.isEmpty)
-                .help("Undo")
-            Button("Save", action: model.save)
-                .disabled(!model.hasEdits)
+            if model.busy {
+                ProgressView().controlSize(.small).frame(width: 36)
+            } else {
+                tool("square.and.arrow.down", "Save a blacked-out copy (⌘S)") { model.save() }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!model.hasEdits)
+            }
         }
-        .buttonStyle(.glass)
-        .controlSize(.regular)
-        .padding(.horizontal, 10)
-        .frame(height: 44)
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        .spotlightToolbarSurface()
         .disabled(model.busy)
+    }
+
+    private func tool(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 
 /// Sends Command-V to the model even when no text field has focus.
 final class PasteHost: NSHostingView<BlackoutView> {
     var onPaste: () -> Void = {}
+    var onEscape: () -> Void = {}
+
+    override func cancelOperation(_ sender: Any?) { onEscape() }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -169,21 +221,49 @@ final class PasteHost: NSHostingView<BlackoutView> {
     }
 }
 
+/// Blackout's two windows: the Spotlight chooser until a document is open, then the document itself in a
+/// window without a title bar, sized to the page.
 final class BlackoutPanel: Panel {
     let model = BlackoutModel()
     private let pasteHost: PasteHost
+    private lazy var chooser: SpotlightPanel = {
+        let keys = SpotlightKeyRouter()
+        let chooser = SpotlightPanel(BlackoutChooserView(model: model, keys: keys))
+        chooser.onClose = { [weak self] in if self?.model.image == nil { self?.showing = false } }
+        chooser.onKey = { keys.handler($0) }
+        return chooser
+    }()
+
+    /// Asked to be shown (and not closed since), so a loaded document should appear.
+    private var showing = false
 
     init() {
         pasteHost = PasteHost(rootView: BlackoutView(model: model))
         pasteHost.sizingOptions = [.minSize]
-        super.init(title: "Blackout", size: NSSize(width: 280, height: 150), resizable: true)
+        super.init(title: "Blackout", size: NSSize(width: 640, height: 480), resizable: true)
+        window?.titleVisibility = .hidden
+        window?.titlebarAppearsTransparent = true
+        window?.styleMask.insert(.fullSizeContentView)
+        window?.isMovableByWindowBackground = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window?.standardWindowButton(button)?.isHidden = true
+        }
         setContent(pasteHost)
         window?.initialFirstResponder = pasteHost
         pasteHost.onPaste = { [weak model] in model?.paste() }
+        pasteHost.onEscape = { [weak self] in self?.close() }
         model.pageSizeChanged = { [weak self] size in self?.fit(pageSize: size) }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showing = false }
+        }
     }
 
     override func present() {
+        showing = true
+        guard model.image != nil else {
+            chooser.present()
+            return
+        }
         super.present()
         window?.makeFirstResponder(pasteHost)
     }
@@ -191,17 +271,20 @@ final class BlackoutPanel: Panel {
     /// Narrowest the window may get once a document is open, so the toolbar never overflows.
     static let loadedMinimumSize = NSSize(width: 380, height: 220)
 
-    /// Resizes the window around the page, up to 80% of the screen.
+    /// Resizes the window around the page, up to 80% of the screen, and shows it in place of the chooser.
     private func fit(pageSize: NSSize) {
         guard let window, let screen = window.screen ?? NSScreen.main else { return }
-        let toolbarHeight: CGFloat = 44
+        let toolbarHeight = BlackoutView.toolbarHeight
         let visible = screen.visibleFrame
-        let scale = min(1, min(visible.width * 0.8 / pageSize.width, (visible.height * 0.8 - 70) / pageSize.height))
+        let scale = min(1, min(visible.width * 0.8 / pageSize.width, (visible.height * 0.8 - 90) / pageSize.height))
         window.setContentSize(NSSize(
             width: max(Self.loadedMinimumSize.width, pageSize.width * scale),
             height: pageSize.height * scale + toolbarHeight
         ))
         window.center()
+        guard showing else { return }
+        if chooser.isVisible { chooser.close() }
+        if !window.isVisible { super.present() }
         window.makeFirstResponder(pasteHost)
     }
 }

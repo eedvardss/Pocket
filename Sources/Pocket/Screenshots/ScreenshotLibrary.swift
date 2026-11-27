@@ -347,9 +347,16 @@ final class ThumbnailCache {
     static let shared = ThumbnailCache()
     private let cache = NSCache<NSString, NSImage>()
 
-    func image(for url: URL, size: CGSize) async -> NSImage? {
+    private func key(_ url: URL, _ size: CGSize) -> NSString {
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-        let key = "\(url.path)|\(modified)|\(Int(size.width))" as NSString
+        return "\(url.path)|\(modified)|\(Int(size.width))" as NSString
+    }
+
+    /// An already-made thumbnail, without waiting.
+    func cached(for url: URL, size: CGSize) -> NSImage? { cache.object(forKey: key(url, size)) }
+
+    func image(for url: URL, size: CGSize) async -> NSImage? {
+        let key = key(url, size)
         if let cached = cache.object(forKey: key) { return cached }
         let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                                    representationTypes: .thumbnail)

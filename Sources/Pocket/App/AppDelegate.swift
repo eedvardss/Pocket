@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keyboardLock = KeyboardLock()
     private let lyrics = LyricsController()
     private let clipboardCleaner = ClipboardCleaner()
-    private var cleanTextItem: NSMenuItem!
+    private var launcher: LauncherPanel!
     private static let cleanTextKey = "cleanCopiedText"
     private(set) var statusItem: NSStatusItem!
     private var panels: [String: PocketWindow] = [:]
@@ -20,7 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Pocket")
         statusItem.button?.toolTip = "Pocket"
-        statusItem.menu = makeMenu()
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(toggleLauncher)
+        launcher = makeLauncher()
         if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
         // Screenshots keeps reading new screenshots in the background once it has been turned on.
         screenshotLibrary.onClipboardNamed = { [weak self] result in self?.flashNamed(result.name) }
@@ -32,31 +34,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    private func makeMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let item = { (title: String, action: Selector, key: String) in
-            let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            entry.target = self
-            menu.addItem(entry)
+    private func makeLauncher() -> LauncherPanel {
+        let model = LauncherModel()
+        let item = { (symbol: String, title: String, action: @escaping () -> Void) in
+            LauncherModel.Item(symbol: symbol, title: title) { [weak self] in
+                self?.launcher.close()
+                action()
+            }
         }
-        item("Download", #selector(download), "")
-        item("Blackout", #selector(blackout), "")
-        item("Convert", #selector(convert), "")
-        item("Sketch", #selector(sketch), "")
-        item("Lyrics", #selector(toggleLyrics), "")
-        item("Speed Test", #selector(speedTest), "")
-        item("Mac Check", #selector(macCheck), "")
-        item("Screenshots", #selector(screenshots), "")
-        menu.addItem(.separator())
-        item("Lock Keyboard", #selector(lockKeyboard), "")
-        cleanTextItem = NSMenuItem(title: "Clean Copied Text", action: #selector(toggleCleanText), keyEquivalent: "")
-        cleanTextItem.target = self
-        cleanTextItem.toolTip = "Removes fonts, sizes, colours and links from text as soon as you copy it, so it pastes as plain text"
-        menu.addItem(cleanTextItem)
-        menu.addItem(.separator())
-        item("Quit Pocket", #selector(quit), "q")
-        return menu
+        model.tools = [
+            item("arrow.down.circle", "Download") { [weak self] in self?.download() },
+            item("eye.slash", "Blackout") { [weak self] in self?.blackout() },
+            item("arrow.triangle.2.circlepath", "Convert") { [weak self] in self?.convert() },
+            item("pencil.and.scribble", "Sketch") { [weak self] in self?.sketch() },
+            item("music.note", "Lyrics") { [weak self] in self?.toggleLyrics() },
+            item("gauge.with.dots.needle.67percent", "Speed Test") { [weak self] in self?.speedTest() },
+            item("stethoscope", "Mac Check") { [weak self] in self?.macCheck() },
+            item("camera.viewfinder", "Screenshots") { [weak self] in self?.screenshots() },
+        ]
+        model.switches = [
+            item("keyboard", "Lock Keyboard") { [weak self] in self?.lockKeyboard() },
+            // Removes fonts, sizes, colours and links from text as soon as you copy it.
+            item("textformat", "Clean Copied Text") { [weak self] in self?.toggleCleanText() },
+            LauncherModel.Item(symbol: "power", title: "Quit Pocket", hint: "⌘Q") { [weak self] in self?.quit() },
+        ]
+        model.quit = { [weak self] in self?.quit() }
+        let panel = LauncherPanel(model: model)
+        panel.statusButton = statusItem.button
+        return panel
+    }
+
+    @objc func toggleLauncher() {
+        if launcher.isVisible {
+            launcher.close()
+        } else {
+            launcher.model.refresh(cleanText: clipboardCleaner.isRunning, lyrics: lyrics.isActive)
+            launcher.present()
+        }
     }
 
     /// An accessory app has no visible menu bar, but this menu makes the standard
@@ -150,7 +164,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             on = false
         }
         if on { clipboardCleaner.start() } else { clipboardCleaner.stop() }
-        cleanTextItem.state = on ? .on : .off
         UserDefaults.standard.set(on, forKey: Self.cleanTextKey)
     }
 

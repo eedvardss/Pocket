@@ -6,7 +6,10 @@ import SwiftUI
 @MainActor
 final class ConvertModel: ObservableObject {
     @Published var file: URL?
-    @Published var format = ""
+    @Published var format = "" {
+        didSet { if format != oldValue { selection = 0 } }
+    }
+    @Published var selection = 0
     @Published private(set) var busy = false
     @Published private(set) var formats: [String]
 
@@ -29,17 +32,59 @@ final class ConvertModel: ObservableObject {
         }
     }
 
-    var canConvert: Bool {
-        !busy && file != nil && !format.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Formats people convert to most, offered before anything is typed.
+    static let common = ["png", "jpg", "pdf", "mp4", "mp3"]
+
+    /// The formats to offer for what's typed: what it starts with first, then what contains it. Something
+    /// typed that matches nothing is still offered, as the converter may know it.
+    var suggestions: [String] {
+        guard let file, !busy else { return [] }
+        let typed = format.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let source = file.pathExtension.lowercased()
+        let available = formats.filter { $0 != source }
+        guard !typed.isEmpty else { return Self.common.filter { available.contains($0) } }
+        let starts = available.filter { $0.hasPrefix(typed) }
+        let contains = available.filter { !$0.hasPrefix(typed) && $0.contains(typed) }
+        let matches = Array((starts + contains).prefix(5))
+        return matches.isEmpty ? [typed] : matches
+    }
+
+    static func symbol(for format: String) -> String {
+        if ["png", "jpg", "jpeg", "heic", "avif", "tiff", "gif", "bmp", "ico", "webp", "svg"].contains(format) { return "photo" }
+        if NativeConverter.videoExtensions.contains(format) { return "film" }
+        if NativeConverter.audioExtensions.contains(format) { return "waveform" }
+        return "doc"
+    }
+
+    func handle(_ key: SpotlightKey) -> Bool {
+        let all = suggestions
+        switch key {
+        case .up, .down:
+            guard !all.isEmpty else { return false }
+            selection = min(all.count - 1, max(0, selection + (key == .down ? 1 : -1)))
+        case .enter:
+            if file == nil { choose(); return true }
+            guard all.indices.contains(selection) else { return false }
+            convert(to: all[selection])
+        case .command("o"):
+            choose()
+        case .command(let character):
+            guard let number = Int(character), all.indices.contains(number - 1) else { return false }
+            convert(to: all[number - 1])
+        case .escape:
+            return false
+        }
+        return true
     }
 
     func choose() {
         guard !busy, let picked = Dialogs.pickFile() else { return }
         file = picked
+        format = ""
     }
 
-    func convert() {
-        guard canConvert, let file else { return }
+    func convert(to format: String) {
+        guard !busy, let file else { return }
         let ext: String
         do {
             ext = try NativeConverter.normalizedExtension(format)
@@ -85,96 +130,67 @@ final class ConvertModel: ObservableObject {
     }
 }
 
-/// An editable combo box: type any extension or pick from the list.
-struct FormatField: NSViewRepresentable {
-    @Binding var text: String
-    var formats: [String]
+// MARK: - View
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSComboBox {
-        let field = NSComboBox()
-        field.placeholderString = "Output format"
-        field.completes = true
-        field.usesSingleLineMode = true
-        field.delegate = context.coordinator
-        field.setAccessibilityLabel("Output format")
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        return field
-    }
-
-    func updateNSView(_ field: NSComboBox, context: Context) {
-        context.coordinator.parent = self
-        if context.coordinator.formats != formats {
-            field.removeAllItems()
-            field.addItems(withObjectValues: formats)
-            context.coordinator.formats = formats
-        }
-        if field.stringValue != text {
-            field.stringValue = text
-        }
-    }
-
-    final class Coordinator: NSObject, NSComboBoxDelegate {
-        var parent: FormatField
-        var formats: [String] = []
-
-        init(_ parent: FormatField) {
-            self.parent = parent
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSComboBox {
-                parent.text = field.stringValue
-            }
-        }
-
-        func comboBoxSelectionDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSComboBox, let value = field.objectValueOfSelectedItem as? String {
-                parent.text = value
-            }
-        }
-    }
-}
-
+/// Convert as Spotlight: the file and the format you type in the bar, matching formats as rows.
 struct ConvertView: View {
     @ObservedObject var model: ConvertModel
+    @FocusState private var formatFocused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: model.choose) {
-                Text(model.file?.lastPathComponent ?? "Choose")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 130)
+        VStack(spacing: Spot.gap) {
+            SpotlightBar(symbol: model.file == nil ? "doc.badge.plus" : "doc", panelBelow: !model.suggestions.isEmpty) {
+                if let file = model.file {
+                    HStack(spacing: 10) {
+                        Text(file.lastPathComponent)
+                            .font(.system(size: 19))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 260, alignment: .leading)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .onTapGesture(perform: model.choose)
+                            .help("Choose another file")
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                        SpotlightField(placeholder: "Format", text: $model.format, focused: $formatFocused)
+                    }
+                } else {
+                    Text("Choose a file to convert")
+                        .font(.system(size: Spot.barFont))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: model.choose)
+                }
+            } trailing: {
+                if model.busy {
+                    SpotlightRing(fraction: nil)
+                } else if model.file == nil {
+                    SpotlightHint(text: "↩")
+                }
             }
-            .help(model.file?.path ?? "Open file")
-
-            FormatField(text: $model.format, formats: model.formats)
-                .frame(width: 160, height: 26)
-
-            if model.busy {
-                ProgressView().controlSize(.small).frame(width: 76)
-            } else {
-                Button("Convert", action: model.convert)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.canConvert)
+            if !model.suggestions.isEmpty, !model.busy {
+                SpotlightList {
+                    ForEach(Array(model.suggestions.enumerated()), id: \.element) { index, format in
+                        SpotlightRow(symbol: ConvertModel.symbol(for: format), title: format.uppercased(),
+                                     hint: spotlightHint(index, selected: model.selection), selected: index == model.selection,
+                                     action: { model.convert(to: format) }, hover: { model.selection = index })
+                    }
+                }
             }
         }
-        .buttonStyle(.glass)
-        .controlSize(.regular)
-        .disabled(model.busy)
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .onAppear { formatFocused = true }
+        .onChange(of: model.file) { formatFocused = true }
     }
 }
 
-final class ConvertPanel: Panel {
+final class ConvertPanel: SpotlightPanel {
     let model = ConvertModel()
 
     init() {
-        super.init(title: "Convert", size: NSSize(width: 420, height: 58), resizable: false)
-        setContent(host(ConvertView(model: model)))
+        super.init(ConvertView(model: model), closesWhenInactive: false)
+        onKey = { [weak self] key in self?.model.handle(key) ?? false }
     }
 }

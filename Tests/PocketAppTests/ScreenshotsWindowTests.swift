@@ -5,7 +5,7 @@ import XCTest
 import PocketCore
 
 /// Drives the Screenshots window's model against synthetic screenshots in a temporary folder,
-/// with its own defaults and index, and renders the window. Set POCKET_RENDER_OUT to save PNGs.
+/// with its own defaults and index, and renders the window offscreen (POCKET_DESIGN_OUT).
 @MainActor
 final class ScreenshotsWindowTests: XCTestCase {
     private var root: URL!
@@ -45,12 +45,12 @@ final class ScreenshotsWindowTests: XCTestCase {
         let library = ScreenshotLibrary(defaults: defaults)
         XCTAssertFalse(library.enabled, "off until turned on")
         XCTAssertFalse(library.autoRename, "renaming is off by default")
-        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "setup")
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "1 turn on")
 
         library.enable()
         try await waitUntil { library.unindexedCount == 3 }
         XCTAssertEqual(library.unindexedCount, 3, "screenshots from before are offered, not read silently")
-        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "banner")
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "2 earlier screenshots")
 
         library.indexExisting()
         try await waitUntil { library.totalCount == 3 && library.indexing == nil }
@@ -72,13 +72,17 @@ final class ScreenshotsWindowTests: XCTestCase {
         library.query = ""
         try await waitUntil { library.entries.count == 3 }
 
-        try await render(ScreenshotsView(library: library, quickLook: { _ in }, selection: library.entries.first?.id), "grid")
-        try await render(ScreenshotsView(library: library, quickLook: { _ in }, layout: .list), "list")
-        try await render(ScreenshotsSettings(library: library).frame(width: 380), "settings", size: CGSize(width: 380, height: 520))
-        var pictured = try XCTUnwrap(library.entries.first)
-        pictured.caption = "A red circle on a blue background."
-        pictured.nameSource = "model"
-        try await render(ScreenshotDetail(entry: pictured, library: library, quickLook: { _ in }), "detail", size: CGSize(width: 860, height: 110))
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "3 screenshots", light: true)
+        library.query = "thes"
+        try await waitUntil { library.entries.count == 1 }
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "4 search")
+        library.query = "nothing like this"
+        try await waitUntil { library.entries.isEmpty }
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "5 no match")
+        library.query = ""
+        try await waitUntil { library.entries.count == 3 }
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }, showingSettings: true), "6 settings")
+        try writeOverview()
 
         // Pausing stops new screenshots from being read.
         library.setPaused(true)
@@ -89,22 +93,26 @@ final class ScreenshotsWindowTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: ScreenshotLibrary.Keys.paused))
     }
 
-    private func render<V: View>(_ view: V, _ name: String, size: CGSize = CGSize(width: 860, height: 600)) async throws {
-        try await Task.sleep(for: .milliseconds(600))
-        guard let folder = ProcessInfo.processInfo.environment["POCKET_RENDER_OUT"] else { return }
-        for dark in [false, true] {
-            let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
-            hosting.frame = NSRect(origin: .zero, size: size)
-            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            window.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(700))
-            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("screenshots-\(name)-\(dark ? "dark" : "light").png"))
+    private var rendered: [(name: String, url: URL)] = []
+
+    /// Offscreen only (see SpotlightRendering); thumbnails are made first, as the window would by now.
+    private func render(_ view: ScreenshotsView, _ name: String, light: Bool = false) async throws {
+        try await Task.sleep(for: .milliseconds(300))
+        let library = view.library
+        for entry in library.entries { _ = await ThumbnailCache.shared.image(for: entry.url, size: CGSize(width: 96, height: 64)) }
+        XCTAssertEqual(SpotlightRendering.size(view).width, Spot.width, accuracy: 0.5, name)
+        guard let folder = try SpotlightRendering.folder("Screenshots") else { return }
+        for dark in light ? [true, false] : [true] {
+            let url = folder.appendingPathComponent("\(name), \(dark ? "dark" : "light").png")
+            try SpotlightRendering.render(view, dark: dark, to: url)
+            rendered.append((dark ? name : "\(name) (light)", url))
         }
+        SpotlightRendering.assertNothingOnScreen()
+    }
+
+    private func writeOverview() throws {
+        guard let folder = try SpotlightRendering.folder("Screenshots") else { return }
+        try SpotlightRendering.overview("Screenshots", rendered, to: folder.appendingPathComponent("Overview.png"))
     }
 }
 

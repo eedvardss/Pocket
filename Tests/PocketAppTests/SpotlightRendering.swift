@@ -13,7 +13,7 @@ import XCTest
 /// subfolder there. Synthetic content only.
 @MainActor
 enum SpotlightRendering {
-    static let canvas = CGSize(width: 960, height: 720)
+    nonisolated static let canvas = CGSize(width: 960, height: 720)
 
     enum Scene {
         /// A document window over the wallpaper, as most of the time.

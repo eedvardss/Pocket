@@ -91,187 +91,76 @@ enum SpeedFormat {
 
 // MARK: - View
 
+/// Speed Test as Spotlight: the speeds in the bar, live while testing; the rest of the result and the one
+/// action below.
 struct SpeedTestView: View {
     @ObservedObject var model: SpeedTestModel
 
-    static let width: CGFloat = 400
-
     var body: some View {
-        // The window grows and shrinks with its contents (results, history).
-        SpeedTestContent(model: model)
-            .frame(width: Self.width)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// The window's contents at their natural size, so tests can check they fit.
-struct SpeedTestContent: View {
-    @ObservedObject var model: SpeedTestModel
-
-    var body: some View {
-        VStack(spacing: 22) {
-            SpeedGauge(
-                primary: model.download ?? 0,
-                secondary: model.upload ?? 0,
-                hasValue: model.download != nil,
-                active: model.running
-            )
-            .animation(.smooth(duration: 0.7), value: model.download)
-            .animation(.smooth(duration: 0.7), value: model.upload)
-
-            stats
-
-            if let error = model.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: Spot.gap) {
+            SpotlightBar(symbol: "gauge.with.dots.needle.67percent", panelBelow: !model.running) {
+                if model.download == nil, !model.running {
+                    SpotlightBarText(text: "Test your connection").foregroundStyle(.secondary)
+                } else {
+                    speeds
+                }
+            } trailing: {
+                if model.running { SpotlightRing(fraction: nil, cancel: model.stop) }
             }
-
-            actionButton
+            if !model.running {
+                SpotlightList {
+                    if let error = model.errorMessage {
+                        SpotlightRow(symbol: "exclamationmark.triangle", title: error, tint: .orange)
+                    } else if let result = model.result {
+                        SpotlightRow(symbol: "timer", title: result.idleLatencyMs.map { "Ping \(Int($0.rounded())) ms" } ?? "Ping –",
+                                     detail: result.rating.map { "Responsiveness \($0.capitalized)" })
+                    }
+                    let first = model.result == nil && model.errorMessage == nil
+                    SpotlightRow(symbol: first ? "play" : "arrow.clockwise", title: first ? "Start Test" : "Test Again",
+                                 hint: "↩", selected: true, action: model.start)
+                }
+            }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 10)
-        .padding(.bottom, 24)
         .animation(.snappy(duration: 0.25), value: model.running)
     }
 
-    // MARK: Stats
-
-    /// One quiet row: label above, number below, hairlines between.
-    private var stats: some View {
-        HStack(spacing: 0) {
-            stat("Download", dot: .cyan, value: model.download.map { SpeedFormat.speed($0).value },
-                 unit: model.download.map { SpeedFormat.speed($0).unit } ?? "Mbps")
-            divider
-            stat("Upload", dot: .pink, value: model.upload.map { SpeedFormat.speed($0).value },
-                 unit: model.upload.map { SpeedFormat.speed($0).unit } ?? "Mbps")
-            divider
-            stat("Ping", value: (model.running ? nil : model.result?.idleLatencyMs).map { String(Int($0.rounded())) }, unit: "ms")
-            divider
-            // Live round trips per minute while testing; Apple's rating once finished.
-            if !model.running, let rating = model.result?.rating {
-                stat("Response", value: rating, unit: "", valueTint: ratingColor(rating))
-                    .help("Responsiveness under load: \(Int((model.result?.responsivenessRPM ?? 0).rounded())) round trips per minute")
-            } else {
-                stat("Response", value: model.responsiveness.map { String(Int($0.rounded())) }, unit: "RPM")
-                    .help("Responsiveness under load, in round trips per minute (higher is better)")
+    /// Download big, upload beside it; dashes until there is a number.
+    private var speeds: some View {
+        let down = SpeedFormat.speed(model.download), up = SpeedFormat.speed(model.upload)
+        return HStack(alignment: .firstTextBaseline, spacing: 18) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "arrow.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
+                Text(down.value).font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(model.download == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                Text(down.unit).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                Text(up.value).font(.system(size: 21, weight: .medium, design: .rounded))
+                    .foregroundStyle(model.upload == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                Text(up.unit).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(.separator)
-            .frame(width: 1)
-            .padding(.vertical, 4)
-    }
-
-    private func stat(_ title: String, dot: Color? = nil, value: String?, unit: String, valueTint: Color? = nil) -> some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 5) {
-                if let dot {
-                    Circle().fill(dot).frame(width: 6, height: 6)
-                }
-                Text(title)
-            }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(value ?? "–")
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(value == nil ? AnyShapeStyle(.tertiary) : valueTint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
-                if value != nil, !unit.isEmpty {
-                    Text(unit)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func ratingColor(_ rating: String?) -> Color {
-        switch rating?.lowercased() {
-        case "high": .green
-        case "medium": .orange
-        case "low": .red
-        default: .teal
-        }
-    }
-
-    // MARK: Button
-
-    @ViewBuilder private var actionButton: some View {
-        if model.running {
-            Button("Stop", action: model.stop)
-                .buttonStyle(PillButtonStyle(filled: false))
-                .keyboardShortcut(.cancelAction)
-        } else if model.result == nil {
-            Button("Start", action: model.start)
-                .buttonStyle(PillButtonStyle(filled: true))
-                .keyboardShortcut(.defaultAction)
-        } else {
-            Button(action: model.start) {
-                Label("Test Again", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(PillButtonStyle(filled: false))
-            .keyboardShortcut(.defaultAction)
-        }
+        .monospacedDigit()
+        .contentTransition(.numericText())
+        .animation(.smooth(duration: 0.5), value: model.download)
+        .animation(.smooth(duration: 0.5), value: model.upload)
+        .lineLimit(1)
     }
 }
 
-/// A capsule button: the gauge's gradient when filled, a soft tint otherwise.
-struct PillButtonStyle: ButtonStyle {
-    var filled: Bool
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .frame(width: 168, height: 40)
-            .background {
-                if filled {
-                    Capsule().fill(LinearGradient(
-                        colors: [Color(hue: 0.53, saturation: 0.85, brightness: 0.92), Color(hue: 0.62, saturation: 0.85, brightness: 0.98),
-                                 Color(hue: 0.71, saturation: 0.7, brightness: 0.95)],
-                        startPoint: .leading, endPoint: .trailing))
-                        .shadow(color: Color(hue: 0.62, saturation: 0.85, brightness: 1).opacity(0.35), radius: 10, y: 3)
-                } else {
-                    Capsule().fill(.quaternary.opacity(hovering ? 1 : 0.7))
-                }
-            }
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-            .onHover { hovering = $0 }
-    }
-}
-
-final class SpeedTestPanel: Panel, NSWindowDelegate {
+final class SpeedTestPanel: SpotlightPanel {
     let model = SpeedTestModel()
 
     init() {
-        super.init(title: "Speed Test", size: NSSize(width: SpeedTestView.width, height: 300), resizable: false)
-        window?.delegate = self
-        // Keep showing results when you switch to another app.
-        window?.hidesOnDeactivate = false
-        let hosting = NSHostingView(rootView: SpeedTestView(model: model))
-        // Unlike other panels, this window follows its content's size.
-        hosting.sizingOptions = [.intrinsicContentSize, .minSize, .maxSize]
-        setContent(hosting)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        model.stop()
+        // Keeps showing results when you switch to another app.
+        super.init(SpeedTestView(model: model), closesWhenInactive: false)
+        onKey = { [weak self] key in
+            guard let self else { return false }
+            if key == .enter, !self.model.running { self.model.start(); return true }
+            if key == .command("."), self.model.running { self.model.stop(); return true }
+            return false
+        }
+        onClose = { [weak self] in self?.model.stop() }
     }
 }

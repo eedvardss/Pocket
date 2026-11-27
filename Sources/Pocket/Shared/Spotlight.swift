@@ -1,4 +1,5 @@
 import Cocoa
+import PocketSketch
 import SwiftUI
 
 // Pocket's window language, taken from macOS 27 Spotlight: a tall floating capsule and rounded panels of
@@ -128,7 +129,7 @@ struct SpotlightSurface: ViewModifier {
 }
 
 /// A shadow around a shape and never under it.
-private struct SpotlightShadow<S: Shape>: View {
+private struct SpotlightShadow<S: SwiftUI.Shape>: View {
     var shape: S
     var depth: SpotlightSurface.Depth
     var dark: Bool
@@ -153,6 +154,12 @@ private struct SpotlightShadow<S: Shape>: View {
 }
 
 extension View {
+    /// Glass for a toolbar floating over a window's own content (a canvas or a page): the same tint, rim and
+    /// shadow as Spotlight glass, over a blur of what's in the window under it.
+    func spotlightToolbarSurface() -> some View {
+        pocketGlass(in: Capsule())
+    }
+
     /// Spotlight glass. Bars are darker than panels and lighten toward the bottom edge, as in Spotlight.
     func spotlightSurface(cornerRadius: CGFloat, darkTint: (top: Double, bottom: Double) = (0.48, 0.36),
                           depth: SpotlightSurface.Depth = .deep) -> some View {
@@ -179,6 +186,7 @@ struct SpotlightCaret: View {
 /// The floating capsule: an optional monochrome symbol, the main content, an optional trailing control.
 struct SpotlightBar<Center: View, Trailing: View>: View {
     var symbol: String?
+    var symbolTint: Color? = nil
     var width: CGFloat = Spot.width
     /// A panel sits right below: keep the shadow tight so the gap between them stays clean.
     var panelBelow = true
@@ -190,8 +198,9 @@ struct SpotlightBar<Center: View, Trailing: View>: View {
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(symbolTint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
                     .frame(width: 28)
+                    .contentTransition(.symbolEffect(.replace))
             }
             center.frame(maxWidth: .infinity, alignment: .leading)
             trailing
@@ -204,8 +213,9 @@ struct SpotlightBar<Center: View, Trailing: View>: View {
 }
 
 extension SpotlightBar where Trailing == EmptyView {
-    init(symbol: String? = nil, width: CGFloat = Spot.width, panelBelow: Bool = true, @ViewBuilder center: () -> Center) {
-        self.init(symbol: symbol, width: width, panelBelow: panelBelow, center: center, trailing: { EmptyView() })
+    init(symbol: String? = nil, symbolTint: Color? = nil, width: CGFloat = Spot.width, panelBelow: Bool = true,
+         @ViewBuilder center: () -> Center) {
+        self.init(symbol: symbol, symbolTint: symbolTint, width: width, panelBelow: panelBelow, center: center, trailing: { EmptyView() })
     }
 }
 
@@ -550,8 +560,8 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         (window.contentView as? any SpotlightFitting)?.fit()
         if !placed {
-            placeLikeSpotlight()
-            placed = true
+            place(window)
+            placed = !placesEachTime
         }
         // A menu bar app isn't frontmost when its menu is used, so it must take focus explicitly.
         NSApp.activate(ignoringOtherApps: true)
@@ -559,9 +569,12 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         startKeys()
     }
 
+    /// Placed again every time it opens, rather than staying where it was moved to.
+    var placesEachTime = false
+
     /// Centred, a fifth of the way down the screen, where Spotlight appears.
-    private func placeLikeSpotlight() {
-        guard let window, let screen = NSScreen.main ?? window.screen else { return }
+    func place(_ window: NSWindow) {
+        guard let screen = NSScreen.main ?? window.screen else { return }
         let visible = screen.frame
         let size = window.frame.size
         let top = visible.maxY - visible.height * 0.2 + Spot.shadowInsets.top
@@ -622,4 +635,118 @@ protocol SpotlightFitting { func fit() }
 
 extension SpotlightHostingView: SpotlightFitting {
     func fit() { fitWindow() }
+}
+
+// MARK: - Action lists
+
+/// A row of a Spotlight panel and what choosing it does. Rows without an action are information only and
+/// are skipped by the keyboard.
+struct SpotlightItem: Identifiable {
+    var id: String
+    var symbol: String
+    /// An app's own icon in place of the symbol.
+    var image: NSImage? = nil
+    /// Any view in place of the symbol (a thumbnail).
+    var icon: AnyView? = nil
+    var title: String
+    var detail: String? = nil
+    var tint: Color? = nil
+    /// A section title shown above this row.
+    var section: String? = nil
+    /// A word before the key hint, saying what choosing the row does when that isn't obvious ("Quit").
+    var verb: String? = nil
+    /// A thin line above the row, starting a new group.
+    var separatorAbove = false
+    /// A file the row can be dragged out as.
+    var file: URL? = nil
+    /// The row's context menu.
+    var menu: (() -> AnyView)? = nil
+    var action: (() -> Void)? = nil
+}
+
+/// Lets a view that owns some state (a selection) answer its window's keys.
+final class SpotlightKeyRouter {
+    var handler: (SpotlightKey) -> Bool = { _ in false }
+}
+
+extension Array where Element == SpotlightItem {
+    /// ↩ on the selected row, ⌘1… on the other rows that do something, in order.
+    func hint(_ index: Int, selection: Int) -> String? {
+        guard indices.contains(index), self[index].action != nil else { return nil }
+        let key = index == selection ? "↩" : {
+            let number = self[...index].filter { $0.action != nil }.count
+            return number <= 9 ? "⌘\(number)" : ""
+        }()
+        return [self[index].verb, key.isEmpty ? nil : key].compactMap { $0 }.joined(separator: "  ")
+    }
+
+    /// The nearest row with an action from `index` in direction `step`, or `index` when there is none.
+    func move(from index: Int, by step: Int) -> Int {
+        var next = index + step
+        while indices.contains(next) {
+            if self[next].action != nil { return next }
+            next += step
+        }
+        return index
+    }
+
+    var firstActionable: Int { firstIndex { $0.action != nil } ?? 0 }
+
+    /// Arrows, ↩ and ⌘1… for a list. Returns true when the key was used.
+    func handle(_ key: SpotlightKey, selection: inout Int) -> Bool {
+        switch key {
+        case .up, .down:
+            guard contains(where: { $0.action != nil }) else { return false }
+            if !indices.contains(selection) || self[selection].action == nil { selection = firstActionable }
+            selection = move(from: selection, by: key == .down ? 1 : -1)
+            return true
+        case .enter:
+            guard indices.contains(selection), let action = self[selection].action else { return false }
+            action()
+            return true
+        case .command(let character):
+            guard let number = Int(character), number >= 1 else { return false }
+            let actionable = filter { $0.action != nil }
+            guard actionable.indices.contains(number - 1) else { return false }
+            actionable[number - 1].action?()
+            return true
+        case .escape:
+            return false
+        }
+    }
+}
+
+/// The rows of a panel, with section titles, hover selection and key hints.
+struct SpotlightItems: View {
+    var items: [SpotlightItem]
+    @Binding var selection: Int
+
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            if item.separatorAbove { SpotlightSeparator() }
+            if let section = item.section { SpotlightSectionTitle(title: section) }
+            row(item, index).id(index)
+        }
+    }
+
+    @ViewBuilder private func row(_ item: SpotlightItem, _ index: Int) -> some View {
+        let row = SpotlightRow(title: item.title, detail: item.detail, hint: items.hint(index, selection: selection),
+                               selected: item.action != nil && index == selection, action: item.action,
+                               hover: item.action == nil ? nil : { selection = index }) {
+                if let icon = item.icon {
+                    icon
+                } else if let image = item.image {
+                    Image(nsImage: image).resizable().frame(width: 28, height: 28)
+                } else {
+                    SpotlightSymbol(name: item.symbol, tint: item.tint)
+                }
+            } accessory: {
+                EmptyView()
+            }
+        if let file = item.file {
+            row.onDrag { NSItemProvider(contentsOf: file) ?? NSItemProvider() }.contextMenu { item.menu?() }
+        } else {
+            row.contextMenu { item.menu?() }
+        }
+    }
 }
