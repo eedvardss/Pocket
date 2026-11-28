@@ -120,8 +120,44 @@ final class ScreenshotsWindowTests: XCTestCase {
         library.previewUnnamed(folders, needsAccess: [base.appendingPathComponent("Downloads").path])
         try await render(ScreenshotsView(library: library, quickLook: { _ in }, selection: folders.count, showingUnnamed: true),
                          "8 choose folders", light: true)
-        library.previewUnnamed(folders, naming: UnnamedScreenshots.Progress(done: 3, total: 17, renamed: 3))
+        // A naming run, file by file (synthetic screenshots in the test's folder, renamed only in this preview).
+        let elsewhere = root.appendingPathComponent("Pictures/Old phone")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let newNames = ["bus-timetable-riga", "garden-plan-spring", "bank-transfer-form", "flight-checkin", "recipe-apple-pie",
+                        "train-delay-notice", "concert-tickets", "map-old-town", "wifi-password-cafe", "receipt-hardware-store",
+                        "weather-weekend", "chat-about-dinner", "parcel-tracking", "calendar-december", "error-printer-offline",
+                        "invoice-garden-supplies", "photo-of-bunnies", "meeting-notes-thursday"]
+        var originals: [URL] = [], renamed: [URL] = []
+        for (index, name) in newNames.enumerated() {
+            let original = elsewhere.appendingPathComponent("Screenshot_20231105-1\(String(format: "%05d", index * 731)).png")
+            let new = elsewhere.appendingPathComponent(name + ".png")
+            let picture = SyntheticScreenshotImage.png(title: ["Calendar", "Notes", "Timetable"][index % 3], lines: [name.replacingOccurrences(of: "-", with: " ")])
+            try picture.write(to: original)
+            try picture.write(to: new)
+            originals.append(original)
+            renamed.append(new)
+        }
+        for url in originals + renamed { _ = await ThumbnailCache.shared.image(for: url, size: CGSize(width: 96, height: 64)) }
+        func result(_ index: Int) -> UnnamedScreenshots.FileResult {
+            switch index {
+            case 4: UnnamedScreenshots.FileResult(original: originals[index], note: "couldn't read")
+            case 11: UnnamedScreenshots.FileResult(original: originals[index], note: "kept: already named")
+            default: UnnamedScreenshots.FileResult(original: originals[index], renamed: renamed[index])
+            }
+        }
+        let running = UnnamedScreenshots.Progress(done: 7, total: 18, renamed: 6, files: originals, results: (0..<7).map(result),
+                                                  current: originals[7])
+        library.previewUnnamed(folders, naming: running)
         try await render(ScreenshotsView(library: library, quickLook: { _ in }), "9 naming")
+        let done = UnnamedScreenshots.Progress(done: 18, total: 18, renamed: 16, files: originals, results: (0..<18).map(result),
+                                               finished: true)
+        library.previewUnnamed(folders, naming: done)
+        try await render(ScreenshotsView(library: library, quickLook: { _ in }), "13 renamed")
+        library.dismissNamingResults()
+        XCTAssertNil(library.naming, "closing the window clears a finished run's list")
+        library.previewUnnamed(folders, naming: running)
+        library.dismissNamingResults()
+        XCTAssertNotNil(library.naming, "a run still going keeps its list")
         // Before Pocket may look in Documents and Downloads (Spotlight hides them until then), and refused.
         library.previewUnnamed([], access: [:])
         XCTAssertTrue(library.canLookFurther)

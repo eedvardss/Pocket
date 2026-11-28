@@ -265,9 +265,32 @@ final class ScreenshotLibrary: ObservableObject {
     private func finishNaming(_ result: UnnamedScreenshots.Progress) {
         logger.notice("named \(result.renamed, privacy: .public) of \(result.total, privacy: .public), \(result.needsAccess.count, privacy: .public) folders need access")
         needsAccess.formUnion(result.needsAccess)
-        naming = nil
+        // The list of what was renamed stays up as the result until the window closes.
+        var finished = result
+        finished.finished = true
+        naming = finished
         namingTask = nil
         renameCount = log.records().count
+    }
+
+    /// Clears a finished run's list (when the window closes). A run still going keeps its list.
+    func dismissNamingResults() {
+        guard naming?.finished == true else { return }
+        naming = nil
+    }
+
+    /// Puts the last run's names back and clears its list.
+    func undoNaming() {
+        guard let run = naming, run.finished else { return }
+        let renames = run.renames, log = log
+        naming = nil
+        Task.detached(priority: .userInitiated) { [box = WeakLibrary(self)] in
+            let undone = UnnamedScreenshots.undo(renames, log: log)
+            await MainActor.run {
+                box.library?.logger.notice("put back \(undone, privacy: .public) of \(renames.count, privacy: .public) names")
+                box.library?.renameCount = log.records().count
+            }
+        }
     }
 
     func stopNaming() {

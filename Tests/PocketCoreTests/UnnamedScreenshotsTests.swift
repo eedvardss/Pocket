@@ -156,6 +156,12 @@ final class UnnamedScreenshotsTests: XCTestCase {
 
         XCTAssertEqual(result.done, 4)
         XCTAssertEqual(result.renamed, 3)
+        XCTAssertTrue(result.finished)
+        XCTAssertEqual(result.files, [a, b, c, d], "every file of the run, in order")
+        XCTAssertEqual(result.results.map(\.original), [a, b, c, d])
+        XCTAssertEqual(result.results.map { $0.renamed?.lastPathComponent }, ["garden-plan-2.png", "garden-plan-3.png", "bus-timetable.png", nil])
+        XCTAssertEqual(result.results.map(\.note), [nil, nil, nil, "kept: no better name"])
+        XCTAssertEqual(reports.filter { $0.current != nil }.map(\.current), [a, b, c, d], "each file is reported while it's named")
         XCTAssertEqual(reports.last?.done, 4)
         let desktop = try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Desktop").path).sorted()
         XCTAssertEqual(desktop, ["garden-plan-2.png", "garden-plan-3.png", "garden-plan.png"])
@@ -179,8 +185,33 @@ final class UnnamedScreenshotsTests: XCTestCase {
         let result = await UnnamedScreenshots.name([locked, open], log: log, reader: { _ in [] },
                                                    namer: { _, _, _ in Self.naming("bus timetable") }, shouldPause: { false })
         XCTAssertEqual(result.needsAccess, [locked.deletingLastPathComponent().path])
+        XCTAssertEqual(result.results.first?.note, "needs access")
         XCTAssertEqual(result.renamed, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: locked.path), "left alone")
+    }
+
+    func testUndoPutsBackOneRunsNames() async throws {
+        let first = try file("Desktop/Screenshot (1).png")
+        let second = try file("Desktop/Screenshot (2).png")
+        let named = try file("Desktop/my-own-name.png")
+        let log = RenameLog(url: home.appendingPathComponent("renames.jsonl"))
+        // An earlier rename from elsewhere stays on the log.
+        try log.append(RenameLog.Record(date: Date(), from: "/elsewhere/a.png", to: "/elsewhere/b.png"))
+        let names = [first.lastPathComponent: "bus timetable", second.lastPathComponent: "garden plan"]
+        let run = await UnnamedScreenshots.name([first, second, named], log: log, reader: { _ in [] }, namer: { url, _, _ in
+            Self.naming(names[url.lastPathComponent] ?? "something new")
+        }, shouldPause: { false })
+        XCTAssertEqual(run.results.last?.note, "kept: already named", "a file that already has a name of its own is left")
+        XCTAssertEqual(run.renames.count, 2)
+
+        // Someone made a new file with one of the old names meanwhile: that one stays renamed.
+        let renamedSecond = try XCTUnwrap(run.results[1].renamed)
+        try Data("new".utf8).write(to: second)
+        XCTAssertEqual(UnnamedScreenshots.undo(run.renames, log: log), 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: renamedSecond.path), "never overwrites the new file")
+        XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "new")
+        XCTAssertEqual(log.records().map(\.to), ["/elsewhere/b.png", renamedSecond.path], "only what was put back leaves the log")
     }
 
     func testCloudOnlyFilesAreSkipped() {

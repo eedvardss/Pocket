@@ -169,18 +169,50 @@ public enum UnnamedScreenshots {
 
     // MARK: Naming
 
+    /// What happened to one file.
+    public struct FileResult: Identifiable, Equatable, Sendable {
+        public var id: String { original.path }
+        public var original: URL
+        /// Where it is now, when it was renamed.
+        public var renamed: URL?
+        /// Why it was left as it was ("kept: already named", "couldn't read"…).
+        public var note: String?
+
+        public init(original: URL, renamed: URL? = nil, note: String? = nil) {
+            self.original = original
+            self.renamed = renamed
+            self.note = note
+        }
+    }
+
     public struct Progress: Equatable, Sendable {
         public var done: Int
         public var total: Int
         public var renamed: Int
         /// Folders macOS didn't let Pocket into (Documents or Downloads without permission).
         public var needsAccess: Set<String>
+        /// Every file of the run in order, with what happened to the ones done so far.
+        public var files: [URL]
+        public var results: [FileResult]
+        /// The file being named now.
+        public var current: URL?
+        public var finished: Bool
 
-        public init(done: Int = 0, total: Int = 0, renamed: Int = 0, needsAccess: Set<String> = []) {
+        public init(done: Int = 0, total: Int = 0, renamed: Int = 0, needsAccess: Set<String> = [], files: [URL] = [],
+                    results: [FileResult] = [], current: URL? = nil, finished: Bool = false) {
             self.done = done
             self.total = total
             self.renamed = renamed
             self.needsAccess = needsAccess
+            self.files = files
+            self.results = results
+            self.current = current
+            self.finished = finished
+        }
+
+        /// The renames of this run, to put back.
+        public var renames: [(from: URL, to: URL)] {
+            results.compactMap { result in result.renamed.map { (result.original, $0) } }
         }
     }
 
@@ -197,43 +229,75 @@ public enum UnnamedScreenshots {
                             dateSuffix: @escaping @Sendable (Date) -> String? = { _ in nil },
                             shouldPause: @escaping @Sendable () -> Bool = { UnnamedScreenshots.shouldPause() },
                             progress: @escaping @Sendable (Progress) -> Void = { _ in }) async -> Progress {
-        var state = Progress(total: files.count)
+        var state = Progress(total: files.count, files: files)
         progress(state)
         for url in files {
             if Task.isCancelled { break }
             while shouldPause(), !Task.isCancelled { try? await Task.sleep(for: .seconds(30)) }
-            defer {
-                state.done += 1
-                progress(state)
-            }
-            let folder = url.deletingLastPathComponent()
-            if state.needsAccess.contains(folder.path) { continue }
-            switch access(url) {
-            case .skip:
-                continue
-            case .denied:
-                state.needsAccess.insert(folder.path)
-                continue
-            case .ok:
-                break
-            }
-            let captured = ScreenshotNaming.captureDate(fromName: url.lastPathComponent) ?? ScreenshotFolder.creationDate(url) ?? Date()
-            let lines = (try? reader(url)) ?? []
-            let naming = await namer(url, lines, captured)
-            // A date alone isn't a better name than the one it has.
-            guard naming.source != .date else { continue }
-            do {
-                if try ScreenshotRenamer.rename(url, to: naming.name, in: folder, dateSuffix: dateSuffix(captured), log: log) != nil {
-                    state.renamed += 1
-                }
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain
-                && [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(error.code) {
-                state.needsAccess.insert(folder.path)
-            } catch {}
+            state.current = url
+            progress(state)
+            let result = await nameOne(url, state: &state, log: log, reader: reader, namer: namer, dateSuffix: dateSuffix)
+            state.results.append(result)
+            if result.renamed != nil { state.renamed += 1 }
+            state.done += 1
+            state.current = nil
+            progress(state)
             // Let the Mac breathe between files.
-            try? await Task.sleep(for: .milliseconds(150))
+            if result.renamed != nil { try? await Task.sleep(for: .milliseconds(150)) }
         }
+        state.finished = true
+        progress(state)
         return state
+    }
+
+    private static func nameOne(_ url: URL, state: inout Progress, log: RenameLog, reader: Reader, namer: Namer,
+                                dateSuffix: (Date) -> String?) async -> FileResult {
+        let folder = url.deletingLastPathComponent()
+        if state.needsAccess.contains(folder.path) { return FileResult(original: url, note: "needs access") }
+        switch access(url) {
+        case .skip:
+            return FileResult(original: url, note: url.pathExtension == "icloud" || isCloudOnly(url) ? "only in iCloud" : "couldn't read")
+        case .denied:
+            state.needsAccess.insert(folder.path)
+            return FileResult(original: url, note: "needs access")
+        case .ok:
+            break
+        }
+        let captured = ScreenshotNaming.captureDate(fromName: url.lastPathComponent) ?? ScreenshotFolder.creationDate(url) ?? Date()
+        let lines = (try? reader(url)) ?? []
+        let naming = await namer(url, lines, captured)
+        // A date alone isn't a better name than the one it has.
+        guard naming.source != .date else { return FileResult(original: url, note: "kept: no better name") }
+        do {
+            if let renamed = try ScreenshotRenamer.rename(url, to: naming.name, in: folder, dateSuffix: dateSuffix(captured), log: log) {
+                return FileResult(original: url, renamed: renamed)
+            }
+            return FileResult(original: url, note: "kept: already named")
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(error.code) {
+            state.needsAccess.insert(folder.path)
+            return FileResult(original: url, note: "needs access")
+        } catch {
+            return FileResult(original: url, note: FileManager.default.fileExists(atPath: url.path) ? "couldn't rename" : "gone")
+        }
+    }
+
+    static func isCloudOnly(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey])
+        return values?.isUbiquitousItem == true && values?.ubiquitousItemDownloadingStatus != .current
+    }
+
+    /// Puts one run's renames back, newest first, and takes them off the undo log. A file that has moved
+    /// since, or whose old name is taken again, is left where it is. Returns how many were put back.
+    @discardableResult
+    public static func undo(_ renames: [(from: URL, to: URL)], log: RenameLog) -> Int {
+        let manager = FileManager.default
+        var undone = Set<String>()
+        for (from, to) in renames.reversed() where manager.fileExists(atPath: to.path) && !manager.fileExists(atPath: from.path) {
+            if (try? manager.moveItem(at: to, to: from)) != nil { undone.insert(to.path) }
+        }
+        try? log.replace(with: log.records().filter { !undone.contains($0.to) })
+        return undone.count
     }
 
     enum Access { case ok, skip, denied }

@@ -18,6 +18,8 @@ final class ScreenshotsPanel: SpotlightPanel, QLPreviewPanelDataSource, QLPrevie
         super.init(ScreenshotsView(library: library, quickLook: { quickLook($0) }, keys: keys))
         quickLook = { [weak self] url in self?.toggleQuickLook(url) }
         onKey = { keys.handler($0) }
+        // A finished naming run's list is shown until the window closes (a run still going keeps it).
+        onClose = { [weak library] in library?.dismissNamingResults() }
     }
 
     override func present() {
@@ -87,6 +89,7 @@ struct ScreenshotsView: View {
     }
 
     private var currentItems: [SpotlightItem] {
+        if library.naming != nil, library.query.isEmpty { return namingItems }
         if showingUnnamed, library.naming == nil, library.unnamedCount > 0 { return unnamedItems }
         if !library.enabled { return setupItems }
         return showingSettings ? settingsItems : resultItems
@@ -97,7 +100,8 @@ struct ScreenshotsView: View {
         VStack(spacing: Spot.gap) {
             bar
             SpotlightList {
-                SpotlightScrollingItems(items: items, selection: $selection, visibleRows: Self.visibleRows)
+                SpotlightScrollingItems(items: items, selection: $selection, visibleRows: Self.visibleRows,
+                                        focus: library.naming?.current.flatMap { current in items.firstIndex { $0.id == "naming-" + current.path } })
             }
         }
         // Search results and settings slide in and out; the selection glides.
@@ -147,9 +151,9 @@ struct ScreenshotsView: View {
                 SpotlightField(placeholder: "Search screenshots", text: $library.query, focused: $searchFocused)
             } trailing: {
                 HStack(spacing: 16) {
-                    if let naming = library.naming {
+                    if let naming = library.naming, !naming.finished {
                         // Keeps going with the window closed; hovering the ring offers to stop.
-                        Text("Naming \(min(naming.done + 1, naming.total)) of \(naming.total)")
+                        Text("\(min(naming.done + 1, naming.total)) of \(naming.total)")
                             .font(.system(size: 15))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -189,6 +193,35 @@ struct ScreenshotsView: View {
     }
 
     // MARK: Unnamed screenshots elsewhere
+
+    /// The run's files: each with its old name struck through and the new one, the one being named now, or
+    /// why it was kept. Choosing a row shows the file in Finder. Stays up as the result until the window closes.
+    private var namingItems: [SpotlightItem] {
+        guard let run = library.naming else { return [] }
+        let results = Dictionary(run.results.map { ($0.original.path, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = run.results.filter { $0.renamed == nil }.count
+        var items = run.files.enumerated().map { index, file in
+            let result = results[file.path]
+            let shown = result?.renamed ?? file
+            return SpotlightItem(
+                id: "naming-\(file.path)", symbol: "photo",
+                icon: AnyView(Thumbnail(url: shown, size: CGSize(width: 96, height: 64))
+                    .frame(width: 40, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
+                    .opacity(result == nil && run.current != file ? 0.5 : 1)),
+                label: AnyView(RenameLabel(original: file, renamed: result?.renamed, note: result?.note,
+                                           naming: run.current == file, waiting: result == nil && run.current != file)),
+                title: shown.lastPathComponent,
+                section: index == 0 && run.finished ? "Renamed \(run.renamed)" + (kept > 0 ? " · \(kept) kept" : "") : nil,
+                action: result == nil ? nil : { NSWorkspace.shared.activateFileViewerSelecting([shown]) })
+        }
+        if run.finished, run.renamed > 0 {
+            items.append(SpotlightItem(id: "naming-undo", symbol: "arrow.uturn.backward", title: "Undo",
+                                       detail: "put back the original names", separatorAbove: true, action: library.undoNaming))
+        }
+        return items
+    }
 
     /// One row offering to name the screenshots elsewhere that still have the name they were saved with.
     private var unnamedRows: [SpotlightItem] {
@@ -381,5 +414,55 @@ struct Thumbnail: View {
             let loaded = await ThumbnailCache.shared.image(for: url, size: size)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
         }
+    }
+}
+
+/// A rename in one line: the old name struck through, an arrow and the new name; while it's being named,
+/// "naming…"; when it was kept, the reason. The folder sits small underneath. Long names shorten in the
+/// middle and never wrap.
+struct RenameLabel: View {
+    let original: URL
+    let renamed: URL?
+    let note: String?
+    let naming: Bool
+    let waiting: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if let renamed {
+                    name(original).font(.system(size: 13)).strikethrough().foregroundStyle(.tertiary)
+                    arrow
+                    name(renamed).font(.system(size: Spot.rowFont)).foregroundStyle(.primary).layoutPriority(1)
+                } else if naming {
+                    name(original).font(.system(size: Spot.rowFont)).foregroundStyle(.primary)
+                    arrow
+                    Text("naming…").font(.system(size: 13)).foregroundStyle(.tertiary).fixedSize()
+                } else {
+                    name(original).font(.system(size: Spot.rowFont)).foregroundStyle(waiting ? .tertiary : .secondary)
+                    if let note {
+                        Text(note).font(.system(size: 13)).foregroundStyle(.tertiary).fixedSize()
+                    }
+                }
+            }
+            Text(Self.folder(original))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+    }
+
+    private func name(_ url: URL) -> Text {
+        Text(url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// The folder it's in and the one above, enough to recognise it ("Pictures/Old phone").
+    static func folder(_ url: URL) -> String {
+        url.deletingLastPathComponent().pathComponents.suffix(2).joined(separator: "/")
     }
 }

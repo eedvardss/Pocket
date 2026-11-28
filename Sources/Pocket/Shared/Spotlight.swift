@@ -363,6 +363,8 @@ struct SpotlightRow<Icon: View, Accessory: View>: View {
     var selected = false
     var action: (() -> Void)?
     var hover: (() -> Void)?
+    /// Drawn in place of the title and detail (a rename: old name → new name).
+    var label: AnyView? = nil
     @ViewBuilder var icon: Icon
     @ViewBuilder var accessory: Accessory
     @Environment(\.spotlightSelection) private var selectionSpace
@@ -373,6 +375,9 @@ struct SpotlightRow<Icon: View, Accessory: View>: View {
                 .frame(width: Spot.labelColumn - Spot.iconColumn + 4, alignment: .leading)
                 .padding(.leading, Spot.iconColumn - 4)
             VStack(alignment: .leading, spacing: 2) {
+                if let label {
+                    label
+                } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
                         .font(.system(size: Spot.rowFont))
@@ -386,6 +391,7 @@ struct SpotlightRow<Icon: View, Accessory: View>: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                }
                 }
                 accessory
             }
@@ -835,6 +841,8 @@ struct SpotlightItem: Identifiable {
     var image: NSImage? = nil
     /// Any view in place of the symbol (a thumbnail).
     var icon: AnyView? = nil
+    /// Any view in place of the title and detail.
+    var label: AnyView? = nil
     var title: String
     var detail: String? = nil
     var tint: Color? = nil
@@ -909,12 +917,16 @@ struct SpotlightScrollingItems: View {
     var items: [SpotlightItem]
     @Binding var selection: Int
     var visibleRows = 6
+    /// A row to keep in view as it changes (the file being named now).
+    var focus: Int? = nil
     @Environment(\.spotlightMockBackdrop) private var mock
 
     var body: some View {
         if items.count > visibleRows {
             if mock != nil {
-                SpotlightItems(items: Array(items.prefix(visibleRows)), selection: $selection)
+                // Offscreen, the rows around the focus stand in for scrolling there.
+                let start = min(max(0, (focus ?? 0) - visibleRows + 3), items.count - visibleRows)
+                SpotlightItems(items: Array(items[start..<(start + visibleRows)]), selection: $selection)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -923,6 +935,10 @@ struct SpotlightScrollingItems: View {
                     .scrollIndicators(.automatic)
                     .frame(height: (CGFloat(visibleRows) + 0.5) * Spot.rowHeight)
                     .onChange(of: selection) { withAnimation(.smooth(duration: 0.25)) { proxy.scrollTo(selection) } }
+                    .onChange(of: focus) {
+                        guard let focus else { return }
+                        withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo(focus, anchor: .center) }
+                    }
                 }
             }
         } else {
@@ -950,7 +966,7 @@ struct SpotlightItems: View {
     @ViewBuilder private func row(_ item: SpotlightItem, _ index: Int) -> some View {
         let row = SpotlightRow(title: item.title, detail: item.detail, hint: items.hint(index, selection: selection),
                                selected: item.action != nil && index == selection, action: item.action,
-                               hover: item.action == nil ? nil : { selection = index }) {
+                               hover: item.action == nil ? nil : { selection = index }, label: item.label) {
                 if let icon = item.icon {
                     icon
                 } else if let image = item.image {
