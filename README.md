@@ -18,6 +18,7 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 
 ## Contents
 
+- [Using Pocket](#using-pocket)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Building](#building)
@@ -25,6 +26,26 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 - [Testing](#testing)
 - [Privacy](#privacy)
 - [Third-party software](#third-party-software)
+
+## Using Pocket
+
+Pocket lives only in the menu bar. There's no Dock icon and no main window. Click its icon to open the menu:
+
+```text
+ Download
+ Blackout
+ Convert
+ Sketch
+ Lyrics
+ Speed Test
+ ──────────────────
+ Lock Keyboard
+ Clean Copied Text   ✓
+ ──────────────────
+ Quit Pocket      ⌘Q
+```
+
+Each tool opens in its own small window. Close it when you're done, and Pocket goes back to staying out of the way. **Clean Copied Text** is a toggle: the checkmark shows when it's on.
 
 ## Features
 
@@ -40,6 +61,10 @@ Download media, redact documents, convert files, sketch ideas, follow lyrics, te
 | **Clean Copied Text** | Strips fonts, sizes, colours and links from text the moment you copy it |
 
 Every window uses native Liquid Glass controls. The standard editing shortcuts (⌘C, ⌘V, ⌘Z and so on) work throughout.
+
+<p align="center">
+  <img src="docs/images/tools.jpg" width="900" alt="Three Pocket tools: Blackout with black boxes burned over the name, address and bank details on a sample invoice; the Lyrics overlay highlighting the current line; and the Keyboard locked window with an Unlock button">
+</p>
 
 ### Download
 
@@ -130,7 +155,17 @@ Tools are looked up in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `/
 
 ## Building
 
-First-time setup:
+**Quick start** (from a fresh clone, with Python 3.10+, [Bun](https://bun.sh) and Xcode 26 installed):
+
+```bash
+scripts/vendor-python.sh
+(cd ConverterSource && bun install && bun node_modules/vite/bin/vite.js build)
+./build.sh
+```
+
+Then move `Pocket.app` to `/Applications` and open it. The icon appears in the menu bar.
+
+The steps in more detail. First-time setup:
 
 ```bash
 scripts/vendor-python.sh
