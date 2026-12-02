@@ -18,6 +18,7 @@ final class LauncherModel: ObservableObject {
 
     @Published var selection = 0
     @Published var cleanTextOn = false
+    @Published var cleanLinksOn = false
     @Published var lyricsOn = false
     var tools: [Item] = []
     var switches: [Item] = []
@@ -105,6 +106,9 @@ struct LauncherView: View {
         if item.title == "Clean Copied Text" {
             return model.cleanTextOn ? "On" : "Off"
         }
+        if item.title == "Clean Copied Links" {
+            return model.cleanLinksOn ? "On" : "Off"
+        }
         if selected { return "↩" }
         if let hint = item.hint { return hint }
         if index < 9 { return "⌘" + String(index + 1) }
@@ -125,6 +129,7 @@ struct LauncherView: View {
             Text(trailing(item, index: index, selected: selected))
                 .contentTransition(.opacity)
                 .animation(.easeInOut(duration: 0.15), value: model.cleanTextOn)
+                .animation(.easeInOut(duration: 0.15), value: model.cleanLinksOn)
                 .font(.system(size: MenuMetrics.font))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()

@@ -656,7 +656,11 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         guard appActive, let newKey else { return true }
         if newKey === own { return false }
         // Another Spotlight window opened: the one-window rule has already closed this one.
-        return newKey is SpotlightWindow
+        if newKey is SpotlightWindow { return true }
+        // Dialogs (open and save panels, alerts, the colour panel, Quick Look) are panels and keep this
+        // open; one of Pocket's own windows (Photo Editor, PDF, Sketch) coming forward closes it, or it
+        // would float over that window with no way to dismiss it.
+        return !(newKey is NSPanel)
     }
 
     /// Placed again every time it opens, rather than staying where it was moved to.

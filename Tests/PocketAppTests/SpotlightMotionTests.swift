@@ -117,6 +117,9 @@ final class SpotlightMotionTests: XCTestCase {
         XCTAssertTrue(SpotlightPanel.closesOnResign(appActive: true, newKey: other, own: own), "another Spotlight window")
         XCTAssertFalse(SpotlightPanel.closesOnResign(appActive: true, newKey: dialog, own: own), "Pocket's own dialog or Quick Look")
         XCTAssertFalse(SpotlightPanel.closesOnResign(appActive: true, newKey: own, own: own))
+        let editor = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        XCTAssertTrue(SpotlightPanel.closesOnResign(appActive: true, newKey: editor, own: own),
+                      "one of Pocket's windows (Photo Editor) came forward: don't float over it")
     }
 
     func testSpeedTestIsOnlyTheBar() {
