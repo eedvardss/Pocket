@@ -322,7 +322,7 @@ final class SpotlightToolTests: XCTestCase {
             ("1 choose a file", false, AnyView(ConvertView(model: empty))),
             ("2 file chosen", true, AnyView(ConvertView(model: chosen))),
             ("3 typing a format", false, AnyView(ConvertView(model: typed))),
-        ])
+        ], readme: ["3 typing a format": "convert"])
 
         let ready = SpeedTestModel(toolAvailable: true, history: [])
         let running = SpeedTestModel(toolAvailable: true, history: [])
@@ -333,11 +333,12 @@ final class SpotlightToolTests: XCTestCase {
             ("1 ready", false, AnyView(SpeedTestView(model: ready))),
             ("2 testing", false, AnyView(SpeedTestView(model: running))),
             ("3 result", true, AnyView(SpeedTestView(model: result))),
-        ])
+        ], readme: ["3 result": "speed-test"])
 
         let state = KeyboardLockState()
         state.remaining = 87
-        try SpotlightRendering.renderTool("Lock Keyboard", states: [("1 locked", true, AnyView(KeyboardLockView(state: state, unlock: {})))])
+        try SpotlightRendering.renderTool("Lock Keyboard", states: [("1 locked", true, AnyView(KeyboardLockView(state: state, unlock: {})))],
+                                          readme: ["1 locked": "lock-keyboard"])
 
         try renderBlackout()
     }
@@ -382,7 +383,7 @@ final class SpotlightToolTests: XCTestCase {
         try SpotlightRendering.renderTool("Blackout", states: [
             ("1 choose", true, AnyView(BlackoutChooserView(model: chooser))),
             ("2 document open", true, AnyView(page)),
-        ], canvas: CGSize(width: 960, height: 760))
+        ], canvas: CGSize(width: 960, height: 760), readme: ["2 document open": "blackout"])
     }
 }
 

@@ -107,6 +107,7 @@ final class DownloadWindowTests: XCTestCase {
             ("4 done", false, model(phase: .done(file))),
             ("5 not supported", false, model(link: "https://example.com/watch/123")),
         ]
-        try SpotlightRendering.renderTool("Download", states: states.map { ($0.0, $0.1, AnyView(DownloadView(model: $0.2))) })
+        try SpotlightRendering.renderTool("Download", states: states.map { ($0.0, $0.1, AnyView(DownloadView(model: $0.2))) },
+                                          readme: ["2 pasted": "download"])
     }
 }

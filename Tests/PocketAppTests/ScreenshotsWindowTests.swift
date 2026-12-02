@@ -177,6 +177,26 @@ final class ScreenshotsWindowTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: ScreenshotLibrary.Keys.paused))
     }
 
+    /// The README's picture: a few everyday screenshots, named and searchable. Runs with POCKET_README_OUT.
+    func testReadmeRender() async throws {
+        guard ProcessInfo.processInfo.environment["POCKET_README_OUT"] != nil else { return }
+        try write("Screenshot 2026-11-20 at 09.14.02.png", "Xcode", ["No such module 'Alamofire'", "Build failed"])
+        try write("Screenshot 2026-11-21 at 18.40.10.png", "Recipes", ["Lemon pasta for two", "Zest one lemon, then toss with butter"])
+        try write("Screenshot 2026-11-22 at 12.05.44.png", "Boarding pass", ["Flight to Lisbon", "Gate B12, boarding 14:35"])
+        try write("Screenshot 2026-11-23 at 21.31.09.png", "Calendar", ["Design review with the team", "Thursday, 4 December"])
+        let library = ScreenshotLibrary(defaults: defaults)
+        library.enable()
+        library.previewUnnamed([], access: ["Desktop": .granted, "Documents": .granted, "Downloads": .granted])
+        try await waitUntil { library.unindexedCount == 4 }
+        library.indexExisting()
+        try await waitUntil { library.totalCount == 4 && library.indexing == nil && library.unindexedCount == 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        for entry in library.entries {
+            _ = await ThumbnailCache.shared.image(for: entry.url, size: CGSize(width: 96, height: 64))
+        }
+        try SpotlightRendering.readme("screenshots", ScreenshotsView(library: library, quickLook: { _ in }))
+    }
+
     private var rendered: [(name: String, url: URL)] = []
 
     /// Offscreen only (see SpotlightRendering); thumbnails are made first, as the window would by now.

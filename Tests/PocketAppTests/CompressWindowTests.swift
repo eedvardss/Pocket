@@ -52,6 +52,6 @@ final class CompressWindowTests: XCTestCase {
             ("1 choose", false, AnyView(CompressView(model: empty))),
             ("2 chosen", true, AnyView(CompressView(model: chosen))),
             ("3 done", true, AnyView(CompressView(model: done))),
-        ])
+        ], readme: ["3 done": "compress"])
     }
 }

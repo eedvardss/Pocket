@@ -20,6 +20,8 @@ enum SpotlightRendering {
         case appWindow
         /// Just the wallpaper.
         case wallpaper
+        /// A plain, original backdrop of soft colour (no wallpaper, no window), for the README.
+        case studio
     }
 
     /// The folder for one tool's renders, or nil when design renders aren't asked for.
@@ -53,11 +55,16 @@ enum SpotlightRendering {
     static func render<V: View>(_ view: V, dark: Bool, scene: Scene = .appWindow, canvas: CGSize = canvas, top: CGFloat = 70,
                                 to url: URL) throws {
         let scheme: ColorScheme = dark ? .dark : .light
-        let wallpaper = try XCTUnwrap(dark ? darkWallpaper : (lightWallpaper ?? darkWallpaper), "a macOS wallpaper to render over")
-        let backdrop = Backdrop(wallpaper: wallpaper, dark: dark, appWindow: scene == .appWindow, size: canvas)
-            .frame(width: canvas.width, height: canvas.height)
-            .environment(\.colorScheme, scheme)
-        let behind = try XCTUnwrap(image(backdrop))
+        let behind: CGImage
+        if scene == .studio {
+            behind = try XCTUnwrap(image(Studio(dark: dark, size: canvas).frame(width: canvas.width, height: canvas.height)))
+        } else {
+            let wallpaper = try XCTUnwrap(dark ? darkWallpaper : (lightWallpaper ?? darkWallpaper), "a macOS wallpaper to render over")
+            let backdrop = Backdrop(wallpaper: wallpaper, dark: dark, appWindow: scene == .appWindow, size: canvas)
+                .frame(width: canvas.width, height: canvas.height)
+                .environment(\.colorScheme, scheme)
+            behind = try XCTUnwrap(image(backdrop))
+        }
         let blurred = try XCTUnwrap(blur(behind, dark: dark))
 
         let mock = SpotlightMockBackdrop(blurred: Image(decorative: blurred, scale: 2), size: canvas)
@@ -136,9 +143,24 @@ enum SpotlightRendering {
         try XCTUnwrap(sheet.representation(using: .png, properties: [:])).write(to: url)
     }
 
-    /// Renders each state dark (and the ones marked light, light), then the tool's Overview.png.
+    /// The README's picture of a tool: just the tool, cropped close, on the studio backdrop. Written to
+    /// POCKET_README_OUT/<file>.png when that's set.
+    static func readme<V: View>(_ file: String, _ view: V, dark: Bool = true, margin: CGFloat = 44) throws {
+        guard let root = ProcessInfo.processInfo.environment["POCKET_README_OUT"] else { return }
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        let natural = size(view.environment(\.colorScheme, dark ? .dark : .light))
+        let canvas = CGSize(width: ceil(natural.width + margin * 2), height: ceil(natural.height + margin * 2))
+        try render(view, dark: dark, scene: .studio, canvas: canvas, top: margin,
+                   to: URL(fileURLWithPath: root).appendingPathComponent("\(file).png"))
+    }
+
+    /// Renders each state dark (and the ones marked light, light), then the tool's Overview.png. States named in
+    /// `readme` are also rendered for the README, under the file name given.
     static func renderTool(_ tool: String, states: [(name: String, light: Bool, view: AnyView)], scene: Scene = .appWindow,
-                           canvas: CGSize = canvas, top: CGFloat = 70) throws {
+                           canvas: CGSize = canvas, top: CGFloat = 70, readme: [String: String] = [:]) throws {
+        for state in states {
+            if let file = readme[state.name] { try self.readme(file, state.view) }
+        }
         guard let folder = try folder(tool) else { return }
         assertNothingOnScreen()
         var written: [(name: String, url: URL)] = []
@@ -221,4 +243,34 @@ private struct Backdrop: View {
     To do this week
     Turn the compost, tie up the climbing roses, sow a second row of carrots, and fix the gate latch before the wind gets it again.
     """
+}
+
+/// The README's backdrop: a deep colour field with a few soft glows, drawn here so no wallpaper is needed.
+private struct Studio: View {
+    let dark: Bool
+    let size: CGSize
+
+    var body: some View {
+        let w = size.width, h = size.height, r = max(w, h)
+        ZStack {
+            LinearGradient(colors: dark ? [Color(red: 0.07, green: 0.06, blue: 0.16), Color(red: 0.03, green: 0.05, blue: 0.10)]
+                                        : [Color(red: 0.93, green: 0.92, blue: 0.99), Color(red: 0.97, green: 0.93, blue: 0.95)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            glow(dark ? Color(red: 0.42, green: 0.25, blue: 0.95) : Color(red: 0.62, green: 0.55, blue: 1.0), r * 0.75)
+                .offset(x: -w * 0.32, y: -h * 0.30)
+            glow(dark ? Color(red: 0.05, green: 0.55, blue: 0.85) : Color(red: 0.45, green: 0.78, blue: 1.0), r * 0.70)
+                .offset(x: w * 0.38, y: h * 0.28)
+            glow(dark ? Color(red: 0.90, green: 0.25, blue: 0.55) : Color(red: 1.0, green: 0.62, blue: 0.75), r * 0.45)
+                .offset(x: w * 0.30, y: -h * 0.38)
+        }
+        .frame(width: w, height: h)
+        .clipped()
+    }
+
+    private func glow(_ color: Color, _ diameter: CGFloat) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [color.opacity(dark ? 0.55 : 0.6), color.opacity(0)], center: .center,
+                                 startRadius: 0, endRadius: diameter / 2))
+            .frame(width: diameter, height: diameter)
+    }
 }

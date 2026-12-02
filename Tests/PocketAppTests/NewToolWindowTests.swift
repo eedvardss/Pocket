@@ -64,6 +64,7 @@ final class NewToolWindowTests: XCTestCase {
             ("3 colors", true, AnyView(ColorPickerView(model: colors, history: history))),
             ("4 remove background", false, AnyView(RemoveBackgroundView(model: background))),
             ("5 pdf start", false, AnyView(PDFChooserView(model: PDFChooserModel()))),
-        ], canvas: CGSize(width: 960, height: 900))
+        ], canvas: CGSize(width: 960, height: 900),
+           readme: ["3 colors": "color-picker", "4 remove background": "remove-background"])
     }
 }

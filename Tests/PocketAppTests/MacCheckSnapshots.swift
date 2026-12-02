@@ -129,7 +129,7 @@ final class MacCheckSnapshots: XCTestCase {
             ("3 calm", false, AnyView(MacCheckView(model: calm))),
             ("4 measuring folders", false, AnyView(MacCheckView(model: measuring))),
             ("5 big stuff", false, AnyView(MacCheckView(model: space))),
-        ], canvas: CGSize(width: 960, height: 980))
+        ], canvas: CGSize(width: 960, height: 980), readme: ["2 busy": "mac-check"])
     }
 
     func testQuitIsOfferedOnlyForOrdinaryApps() throws {
