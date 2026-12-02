@@ -121,6 +121,8 @@ The screenshot is shown as it will look, with the style underneath it:
 - **Size** (S). Fit, or a fixed 16:9, 4:3 or square, for posts and slides.
 - **Corners** (R) and **Shadow** (D), each on or off.
 
+For another picture, paste it (⌘V) over the current one, or press Esc or **Another Picture** to go back to the start, where a picture you've just copied is offered first (↩ pastes it). A second Esc closes the window.
+
 A window captured with ⇧⌘4 and Space already has its rounded corners and macOS's shadow: the clear space around it is trimmed and the window is kept exactly as it is. The style is remembered for next time. Everything happens on the Mac; previews are made from a smaller copy so changes show at once, and Copy and Save use the full size.
 
 ## PDF

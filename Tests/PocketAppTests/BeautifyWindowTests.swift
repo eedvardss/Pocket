@@ -7,6 +7,8 @@ import XCTest
 @MainActor
 final class BeautifyWindowTests: XCTestCase {
     private func defaults() -> UserDefaults { UserDefaults(suiteName: "pocket-beautify-\(UUID().uuidString)")! }
+    /// A clipboard of the test's own, so the real one is never looked at.
+    private func board() -> NSPasteboard { NSPasteboard(name: NSPasteboard.Name("pocket-beautify-\(UUID().uuidString)")) }
 
     static func screenshot(_ title: String = "Calendar", _ lines: [String] = ["Design review with the team", "Thursday, 4 December, 14:00"]) -> CGImage {
         NSBitmapImageRep(data: SyntheticScreenshotImage.png(title: title, lines: lines))!.cgImage!
@@ -17,7 +19,7 @@ final class BeautifyWindowTests: XCTestCase {
     }
 
     func testOffersAPictureFirstThenTheStyle() async throws {
-        let model = BeautifyModel(defaults: defaults())
+        let model = BeautifyModel(defaults: defaults(), pasteboard: board())
         XCTAssertEqual(model.items.map(\.id), ["choose", "paste"])
         XCTAssertNil(model.preview)
 
@@ -41,19 +43,57 @@ final class BeautifyWindowTests: XCTestCase {
         XCTAssertFalse(model.handle(.typed("x")), "other keys aren't taken")
     }
 
+    func testGoingBackForAnotherPicture() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("pocket-beautify-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let model = BeautifyModel(defaults: defaults(), pasteboard: board)
+        XCTAssertEqual(model.items.first?.id, "choose", "with nothing copied, choosing comes first")
+
+        model.show(Self.screenshot(), name: "Calendar", source: nil)
+        // Esc puts the picture away rather than closing the window; a second Esc closes it.
+        XCTAssertTrue(model.handle(.escape))
+        XCTAssertNil(model.original)
+        XCTAssertNil(model.preview)
+        XCTAssertFalse(model.handle(.escape))
+
+        // A newly copied picture is offered first, and ↩ pastes it.
+        let png = SyntheticScreenshotImage.png(title: "Xcode", lines: ["Build failed"])
+        board.clearContents()
+        board.setData(png, forType: .png)
+        XCTAssertEqual(model.items.first?.id, "paste")
+        XCTAssertEqual(model.items.first?.detail, "the picture you copied")
+        XCTAssertTrue(model.handle(.enter))
+        XCTAssertEqual(model.name, "Screenshot")
+        XCTAssertNotNil(model.preview)
+
+        // Another Picture goes back to the start too.
+        model.selection = try XCTUnwrap(model.items.firstIndex { $0.id == "again" })
+        XCTAssertTrue(model.handle(.enter))
+        XCTAssertNil(model.original)
+
+        // ⌘V replaces whatever is showing, and Copy writes the finished PNG (to this test's own clipboard).
+        model.show(Self.screenshot(), name: "Calendar", source: nil)
+        XCTAssertTrue(model.handle(.command("v")))
+        XCTAssertEqual(model.name, "Screenshot")
+        XCTAssertTrue(model.handle(.command("c")))
+        for _ in 0..<100 where !model.copied { try await Task.sleep(for: .milliseconds(20)) }
+        let copied = try XCTUnwrap(board.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) })
+        XCTAssertGreaterThan(copied.pixelsWide, 1200, "the full-size picture, with room around it")
+    }
+
     func testRemembersTheStyle() {
         let store = defaults()
-        let model = BeautifyModel(defaults: store)
+        let model = BeautifyModel(defaults: store, pasteboard: board())
         model.style.backdrop = .sunset
         model.style.shadow = false
-        let again = BeautifyModel(defaults: store)
+        let again = BeautifyModel(defaults: store, pasteboard: board())
         XCTAssertEqual(again.style.backdrop, .sunset)
         XCTAssertFalse(again.style.shadow)
     }
 
     /// The picture always gets its room: everything fits under the window's top on this screen.
     func testThePictureIsNeverSqueezedOut() throws {
-        let model = BeautifyModel(defaults: defaults())
+        let model = BeautifyModel(defaults: defaults(), pasteboard: board())
         model.show(Self.screenshot(), name: "Calendar", source: nil)
         let screen = try XCTUnwrap(NSScreen.main)
         let room = screen.frame.height * 0.8 - (screen.visibleFrame.minY - screen.frame.minY)
@@ -62,7 +102,7 @@ final class BeautifyWindowTests: XCTestCase {
     }
 
     func testIsSpotlightWidth() {
-        let model = BeautifyModel(defaults: defaults())
+        let model = BeautifyModel(defaults: defaults(), pasteboard: board())
         XCTAssertEqual(SpotlightRendering.size(BeautifyView(model: model)).width, Spot.width, accuracy: 0.5)
         model.show(Self.screenshot(), name: "Calendar", source: nil)
         XCTAssertEqual(SpotlightRendering.size(BeautifyView(model: model)).width, Spot.width, accuracy: 0.5)
@@ -71,10 +111,10 @@ final class BeautifyWindowTests: XCTestCase {
     func testDesignRenders() throws {
         guard ProcessInfo.processInfo.environment["POCKET_DESIGN_OUT"] != nil
               || ProcessInfo.processInfo.environment["POCKET_README_OUT"] != nil else { return }
-        let empty = BeautifyModel(defaults: defaults())
-        let midnight = BeautifyModel(defaults: defaults())
+        let empty = BeautifyModel(defaults: defaults(), pasteboard: board())
+        let midnight = BeautifyModel(defaults: defaults(), pasteboard: board())
         midnight.show(Self.screenshot(), name: "Calendar", source: nil)
-        let sunset = BeautifyModel(defaults: defaults())
+        let sunset = BeautifyModel(defaults: defaults(), pasteboard: board())
         sunset.style = BeautifyStyle(backdrop: .sunset, size: .wide)
         sunset.show(Self.screenshot("Xcode", ["No such module 'Alamofire'", "Build failed"]), name: "Xcode", source: nil)
         try SpotlightRendering.renderTool("Beautify", states: [

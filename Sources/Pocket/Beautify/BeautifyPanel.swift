@@ -29,10 +29,12 @@ final class BeautifyModel: ObservableObject {
 
     static let styleKey = "beautifyStyle"
     private let defaults: UserDefaults
+    private let pasteboard: NSPasteboard
     private var small: CGImage?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general) {
         self.defaults = defaults
+        self.pasteboard = pasteboard
         style = defaults.data(forKey: Self.styleKey).flatMap { try? JSONDecoder().decode(BeautifyStyle.self, from: $0) } ?? BeautifyStyle()
     }
 
@@ -47,10 +49,13 @@ final class BeautifyModel: ObservableObject {
 
     var items: [SpotlightItem] {
         guard original != nil else {
-            return [SpotlightItem(id: "choose", symbol: "photo", title: "Choose a Picture…", detail: "or drop or paste one",
-                                  action: { [weak self] in self?.choose() }),
-                    SpotlightItem(id: "paste", symbol: "doc.on.clipboard", title: "Paste", detail: "a copied screenshot or file",
-                                  action: { [weak self] in self?.paste() })]
+            let choose = SpotlightItem(id: "choose", symbol: "photo", title: "Choose a Picture…", detail: "or drop one here",
+                                       action: { [weak self] in self?.choose() })
+            let paste = SpotlightItem(id: "paste", symbol: "doc.on.clipboard", title: "Paste",
+                                      detail: clipboardHasPicture ? "the picture you copied" : "a copied screenshot or file",
+                                      action: { [weak self] in self?.paste() })
+            // Something just copied is the likeliest thing to beautify, so ↩ pastes it.
+            return clipboardHasPicture ? [paste, choose] : [choose, paste]
         }
         return [
             SpotlightItem(id: "copy", symbol: copied ? "checkmark" : "doc.on.doc", title: copied ? "Copied" : "Copy",
@@ -58,8 +63,8 @@ final class BeautifyModel: ObservableObject {
             SpotlightItem(id: "save", symbol: "square.and.arrow.down", title: saved == nil ? "Save as PNG" : "Saved",
                           detail: saved?.lastPathComponent ?? (source == nil ? "choose where" : "next to the original"),
                           action: { [weak self] in self?.save() }),
-            SpotlightItem(id: "again", symbol: "arrow.counterclockwise", title: "Another Picture", separatorAbove: true,
-                          action: { [weak self] in self?.choose() }),
+            SpotlightItem(id: "again", symbol: "arrow.counterclockwise", title: "Another Picture",
+                          detail: "or paste one with ⌘V", separatorAbove: true, action: { [weak self] in self?.startOver() }),
         ]
     }
 
@@ -69,6 +74,9 @@ final class BeautifyModel: ObservableObject {
         case .command("v"): paste()
         case .command("s"): save()
         case .command("c"): copy()
+        case .escape where original != nil:
+            // Esc puts this picture away first; a second Esc closes the window.
+            startOver()
         // Single keys change the style (shown on the controls' tooltips).
         case .typed(let key) where original != nil && ["b", "p", "s", "r", "d"].contains(key.lowercased()):
             switch key.lowercased() {
@@ -96,8 +104,27 @@ final class BeautifyModel: ObservableObject {
         open(url)
     }
 
+    /// Whether the clipboard holds a picture or a file (only its kinds are looked at, never its contents).
+    var clipboardHasPicture: Bool {
+        pasteboard.availableType(from: [.png, .tiff, .fileURL]) != nil
+    }
+
+    /// Back to the start, to paste, drop or choose another picture.
+    func startOver() {
+        generation += 1
+        original = nil
+        preview = nil
+        small = nil
+        swatches = [:]
+        name = ""
+        source = nil
+        saved = nil
+        copied = false
+        selection = 0
+    }
+
     func paste() {
-        switch PastedDocument.read(from: .general) {
+        switch PastedDocument.read(from: pasteboard) {
         case .file(let url):
             open(url)
         case .data(let data) where NSBitmapImageRep(data: data)?.cgImage != nil:
@@ -162,8 +189,8 @@ final class BeautifyModel: ObservableObject {
         guard original != nil, !busy else { return }
         Task {
             guard let data = await png() else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(data, forType: .png)
+            pasteboard.clearContents()
+            pasteboard.setData(data, forType: .png)
             copied = true
         }
     }
