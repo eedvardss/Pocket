@@ -59,6 +59,7 @@ Pocket is a Swift package with five modules.
 | `Sources/PocketCore/` | UI-free logic: redaction, native conversion, compression, download requests, lyrics parsing, speed testing, clipboard cleaning, tool lookup |
 | `Sources/PocketSketch/` | Sketch: the document model, a perfect-freehand port, the renderer, arrows, the editor, the canvas view, export |
 | `Sources/PocketPhoto/` | Photo Editor: the document, the Core Image pipeline, layer drawing, the canvas, its panels and export |
+| `Sources/PocketMCPServer/`, `Sources/PocketMCP/` | The MCP server (`pocket-mcp`): the protocol and Pocket's tools for AI assistants, and its command |
 | `Sources/PocketWeb/` | Serves the bundled converter to WebKit under `pocket://app/…` and drives it |
 | `Resources/download.py` | The downloader (yt-dlp and gallery-dl), driven by a JSON request on stdin |
 | `ConverterSource/` | The p2r3 converter, with Pocket's bridge in `src/pocket.ts` |
@@ -103,6 +104,7 @@ The Swift suite covers:
 - **Color Picker:** every code format read and written (round-tripping), contrast ratios, and the copied-colour history (no duplicates, Pocket's own copies skipped, kept between launches).
 - **Time Zones:** places by city, nickname and abbreviation, times like "tomorrow noon in New York", offsets including half hours, and saved cities.
 - **Clean Copied Links:** trackers removed and everything else kept, site-specific share codes, redirects unwrapped, links inside text, and only plain, non-private copies touched.
+- **MCP server:** the handshake and tool list (every tool's arguments described), mistakes returned as readable errors, Beautify writing a new picture and never overwriting, PDFs merged, split and read, text read from a picture, pictures converted, links, colours and times, compressing and zipping.
 - **Window layout:** every window fits its content at its minimum size.
 
 `PocketWebTests` loads the real built converter through the URL scheme. These tests skip themselves if the converter hasn't been built.

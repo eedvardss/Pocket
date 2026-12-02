@@ -110,6 +110,32 @@ What it makes: copy it straight into a chat, a post or a slide, or save it as a 
 
 Every option and shortcut is in **[docs/TOOLS.md](docs/TOOLS.md)**.
 
+## Use Pocket from AI assistants
+
+Pocket comes with an [MCP](https://modelcontextprotocol.io) server, so Claude Code, Codex, Cursor and other assistants can use its
+tools too, on your Mac, without Pocket even being open:
+
+| Tool | What it does |
+| --- | --- |
+| `beautify` | A screenshot on a backdrop with padding, rounded corners and a shadow (every option of the window) |
+| `remove_background` | Cuts out the subject, as a transparent PNG |
+| `compress`, `zip` | Smaller photos, PDFs, videos and sound; a zip of anything |
+| `convert` | Pictures between formats; video and sound with FFmpeg |
+| `pdf_merge`, `pdf_split`, `pdf_text`, `pdf_make_searchable` | Join, split and read PDFs; make scans' text selectable |
+| `recognize_text` | The text in a picture |
+| `search_screenshots` | Your screenshots, found by the words in them |
+| `clean_links`, `convert_color`, `convert_time` | Tracking out of links; colours in every format; a time in your cities |
+| `mac_check` | Why your Mac is hot, slow or noisy |
+
+Tools only ever add new files next to the originals and never overwrite anything. To connect it:
+
+```bash
+claude mcp add --scope user pocket -- /Applications/Pocket.app/Contents/MacOS/pocket-mcp   # Claude Code
+codex mcp add pocket -- /Applications/Pocket.app/Contents/MacOS/pocket-mcp                  # Codex
+```
+
+Other assistants take the same command, `Pocket.app/Contents/MacOS/pocket-mcp`, as a stdio server.
+
 ## Install
 
 You'll need macOS 26 and Xcode 26, plus Python 3.10 or newer and [Bun](https://bun.sh) for the first build:
