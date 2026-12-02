@@ -129,6 +129,11 @@ No accounts, analytics or telemetry. Pocket only goes online when a tool needs t
 | Speed Test | Test traffic to Apple's `networkQuality` servers |
 | Everything else | Nothing: it all runs on your Mac |
 
+## Licence
+
+Pocket is free software under the [GNU General Public License v3.0](LICENSE): you can use, change and share it, and
+anything you share that's built from it must be shared under the same licence, with its source.
+
 ## Third-party software
 
 | Component | Licence | Used for |
@@ -138,5 +143,7 @@ No accounts, analytics or telemetry. Pocket only goes online when a tool needs t
 | [Caveat Brush](https://fonts.google.com/specimen/Caveat+Brush) | SIL OFL 1.1 | Sketch's hand-drawn font |
 | [Lyrisland](https://github.com/EurFelux/Lyrisland) | GPL-3.0 | The Lyrics integration |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp), [gallery-dl](https://github.com/mikf/gallery-dl) | Unlicense, GPL-2.0 | Downloading |
+| Their Python dependencies (requests, urllib3, certifi, mutagen and others) | MIT, BSD, Apache-2.0, MPL-2.0, GPL-2.0+ | Downloading |
 
-Licence texts are in [`Licenses/`](Licenses) and [`ConverterSource/LICENSE`](ConverterSource/LICENSE).
+Licence texts are in [`Licenses/`](Licenses) and [`ConverterSource/LICENSE`](ConverterSource/LICENSE). The app carries all of them,
+including each bundled Python package's own licence files.
