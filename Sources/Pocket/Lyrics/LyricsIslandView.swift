@@ -40,7 +40,7 @@ struct LyricsIslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AttachedIslandShape(bottomRadius: 24, inverseRadius: 12).fill(.black) }
         .contentShape(AttachedIslandShape(bottomRadius: 24, inverseRadius: 12))
-        .onTapGesture { if state.mode != .full { changeMode(state.mode.next) } }
+        .onTapGesture { changeMode(state.mode.next) }
         .contextMenu { contextMenu }
     }
 
@@ -67,7 +67,6 @@ struct LyricsIslandView: View {
         VStack(spacing: 8) {
             artwork
             if state.mode == .full {
-                Text("LRCLIB").font(.system(size: 9)).foregroundStyle(.white.opacity(0.4))
                 Text(state.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Text(state.artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 Spacer(minLength: 6)
@@ -98,10 +97,6 @@ struct LyricsIslandView: View {
             Text(state.title).fontWeight(.semibold)
             Text("— " + state.artist).foregroundStyle(.white.opacity(0.4))
             Spacer(minLength: 0)
-            Button { changeMode(state.mode.next) } label: {
-                Image(systemName: state.mode == .full ? "chevron.up" : "chevron.down")
-            }
-            .help(state.mode == .full ? "Collapse" : "Expand")
         }
         .font(.system(size: 11))
         .foregroundStyle(.white.opacity(0.55))
@@ -180,10 +175,6 @@ struct LyricsIslandView: View {
 
     @ViewBuilder
     private var contextMenu: some View {
-        Button("Compact") { changeMode(.compact) }
-        Button("Expanded") { changeMode(.expanded) }
-        Button("Full") { changeMode(.full) }
-        Divider()
         Button("Lyrics earlier (−0.5s)") { state.offset -= 0.5 }
         Button("Lyrics later (+0.5s)") { state.offset += 0.5 }
         Button("Reset timing") { state.offset = 0 }

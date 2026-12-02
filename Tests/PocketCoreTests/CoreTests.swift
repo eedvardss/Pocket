@@ -140,6 +140,20 @@ final class DownloadTests: XCTestCase {
         XCTAssertEqual(json["ffmpeg"] as? String, "/opt/ffmpeg")
     }
 
+    func testProgressReports() {
+        XCTAssertEqual(DownloadProgress.parse(#"POCKET {"title": "A | title", "fraction": 0.38}"#), DownloadProgress(title: "A | title", fraction: 0.38))
+        XCTAssertEqual(DownloadProgress.parse(#"POCKET {"title": null, "fraction": null}"#), DownloadProgress())
+        XCTAssertEqual(DownloadProgress.parse(#"POCKET {"title": " ", "fraction": 1.7}"#), DownloadProgress(title: nil, fraction: 1))
+        XCTAssertNil(DownloadProgress.parse("WARNING: something"))
+        XCTAssertNil(DownloadProgress.parse("POCKET not json"))
+    }
+
+    func testTitleFromSavedFileName() {
+        XCTAssertEqual(DownloadProgress.title(fromFileName: "Baby bunnies [Bunny42] [1080p].mp4"), "Baby bunnies")
+        XCTAssertEqual(DownloadProgress.title(fromFileName: "Keynote [part 2] intro [abc].png"), "Keynote [part 2] intro")
+        XCTAssertEqual(DownloadProgress.title(fromFileName: "plain.jpg"), "plain")
+    }
+
     func testResponseDecoding() throws {
         let ok = try JSONDecoder().decode(DownloadResponse.self, from: Data(#"{"path":"/a/b.mp4"}"#.utf8))
         XCTAssertEqual(ok.path, "/a/b.mp4")

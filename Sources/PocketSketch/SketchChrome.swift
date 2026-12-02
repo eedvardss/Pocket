@@ -239,7 +239,7 @@ struct FindBar: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .glassEffect(.regular, in: .capsule)
+        .pocketGlass(in: Capsule())
         .onAppear { findFocused = true }
     }
 
@@ -310,7 +310,7 @@ struct ToolBar: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .glassEffect(.regular, in: .capsule)
+            .pocketGlass(in: Capsule())
         }
     }
 
@@ -370,7 +370,7 @@ struct StylePanel: View {
             ScrollView { sections }.scrollIndicators(.automatic)
         }
         .frame(width: Self.width)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .pocketGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .clipShape(.rect(cornerRadius: 16))
     }
 }

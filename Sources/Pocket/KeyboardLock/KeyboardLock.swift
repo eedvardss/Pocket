@@ -5,13 +5,13 @@ import SwiftUI
 /// Swallows keyboard input for two minutes so the keyboard can be cleaned.
 /// Mouse and trackpad keep working. This is a cleaning aid, not a security lock.
 @MainActor
-final class KeyboardLock: NSObject, NSWindowDelegate {
+final class KeyboardLock: NSObject {
     nonisolated static let duration: TimeInterval = 120
     /// NSEvent.EventType.systemDefined: media and brightness keys.
     nonisolated static let systemDefinedEvent: UInt32 = 14
 
     let state = KeyboardLockState()
-    private var panel: NSPanel?
+    private var panel: SpotlightPanel?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var timer: Timer?
@@ -23,7 +23,7 @@ final class KeyboardLock: NSObject, NSWindowDelegate {
 
     func start() {
         if tap != nil {
-            panel?.orderFrontRegardless()
+            panel?.window?.orderFrontRegardless()
             return
         }
         guard AXIsProcessTrusted() else {
@@ -96,26 +96,15 @@ final class KeyboardLock: NSObject, NSWindowDelegate {
 
     private func showPanel() {
         if panel == nil {
-            let window = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 330, height: 82),
-                styleMask: [.titled, .closable, .utilityWindow],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = "Clean Keyboard"
-            window.titlebarAppearsTransparent = true
-            window.isReleasedWhenClosed = false
-            window.hidesOnDeactivate = false
-            window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.delegate = self
-            window.contentView = host(KeyboardLockView(state: state) { [weak self] in self?.unlock() }, enforceMinimumSize: false)
-            window.setContentSize(NSSize(width: 330, height: 82))
-            panel = window
+            let panel = SpotlightPanel(KeyboardLockView(state: state) { [weak self] in self?.unlock() }, closesWhenInactive: false)
+            panel.window?.level = .floating
+            panel.window?.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.onClose = { [weak self] in self?.unlock() }
+            // Stays up whatever else opens: it's the way to unlock.
+            panel.isExclusive = false
+            self.panel = panel
         }
-        panel?.center()
-        panel?.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
+        panel?.present()
     }
 
     private func updateCountdown() {
@@ -124,7 +113,13 @@ final class KeyboardLock: NSObject, NSWindowDelegate {
         if state.remaining == 0 { unlock() }
     }
 
+    /// Closing the bar calls back into `unlock`; this keeps that from going round again.
+    private var unlocking = false
+
     @objc func unlock() {
+        guard !unlocking else { return }
+        unlocking = true
+        defer { unlocking = false }
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -137,13 +132,10 @@ final class KeyboardLock: NSObject, NSWindowDelegate {
         timer?.invalidate()
         timer = nil
         deadline = nil
-        panel?.orderOut(nil)
+        // Closed, not just hidden, so its key and mouse watchers are removed too.
+        if panel?.isOpen == true { panel?.close() } else { panel?.window?.orderOut(nil) }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        unlock()
     }
 
     isolated deinit {
@@ -155,24 +147,31 @@ final class KeyboardLockState: ObservableObject {
     @Published var remaining = Int(KeyboardLock.duration)
 }
 
+/// One capsule: what's happening, the time left, and a button for the mouse (the keys are locked).
 struct KeyboardLockView: View {
     @ObservedObject var state: KeyboardLockState
     let unlock: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "keyboard.badge.ellipsis").font(.title2)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Keyboard locked").font(.headline)
-                Text("Unlocks in \(state.remaining)s")
-                    .font(.caption)
+        SpotlightBar(symbol: "keyboard", panelBelow: false) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Keyboard locked").font(.system(size: Spot.barFont))
+                Text("\(state.remaining) s")
+                    .font(.system(size: 17))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            Button("Unlock", action: unlock)
-                .buttonStyle(.glass)
-                .controlSize(.large)
+        } trailing: {
+            Button(action: unlock) {
+                Text("Unlock")
+                    .font(.system(size: 16, weight: .medium))
+                    .padding(.horizontal, 18)
+                    .frame(height: 36)
+                    .background(Capsule().fill(.primary.opacity(0.14)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(18)
+        .animation(.default, value: state.remaining)
     }
 }

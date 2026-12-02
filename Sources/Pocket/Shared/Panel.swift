@@ -2,6 +2,15 @@ import Cocoa
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Anything the menu can show.
+@MainActor
+protocol PocketWindow: AnyObject {
+    func present()
+}
+
+extension Panel: PocketWindow {}
+extension SpotlightPanel: PocketWindow {}
+
 /// A utility window hosting a SwiftUI view. Every Pocket feature window is one of these.
 @MainActor
 class Panel: NSWindowController {

@@ -52,3 +52,35 @@ public struct DownloadResponse: Codable, Equatable {
     public var path: String?
     public var error: String?
 }
+
+/// A progress report download.py writes to stderr while it works: `POCKET {"title": …, "fraction": …}`.
+public struct DownloadProgress: Codable, Equatable, Sendable {
+    /// The video's title, once known.
+    public var title: String?
+    /// 0…1, or nil when the size isn't known (then show it as indeterminate, never a made-up number).
+    public var fraction: Double?
+
+    public init(title: String? = nil, fraction: Double? = nil) {
+        self.title = title
+        self.fraction = fraction
+    }
+
+    public static let marker = "POCKET "
+
+    /// The report on one line of output, or nil for any other line.
+    public static func parse(_ line: some StringProtocol) -> DownloadProgress? {
+        guard line.hasPrefix(marker) else { return nil }
+        let json = line.dropFirst(marker.count)
+        guard var progress = try? JSONDecoder().decode(DownloadProgress.self, from: Data(json.utf8)) else { return nil }
+        progress.fraction = progress.fraction.map { min(1, max(0, $0)) }
+        if progress.title?.trimmingCharacters(in: .whitespaces).isEmpty == true { progress.title = nil }
+        return progress
+    }
+
+    /// A readable title from a file yt-dlp saved: "Title [id] [1080p].mp4" → "Title".
+    public static func title(fromFileName name: String) -> String {
+        let base = (name as NSString).deletingPathExtension
+        let trimmed = base.replacingOccurrences(of: #"(\s*\[[^\]]*\])+$"#, with: "", options: .regularExpression)
+        return trimmed.isEmpty ? base : trimmed
+    }
+}

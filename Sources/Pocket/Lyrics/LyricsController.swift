@@ -57,6 +57,8 @@ final class LyricsController: NSObject {
 
     nonisolated private static let spotifyID = "com.spotify.client"
 
+    var isActive: Bool { active }
+
     func toggle() {
         active ? stop() : start()
     }
