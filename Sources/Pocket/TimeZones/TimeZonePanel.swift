@@ -15,8 +15,10 @@ final class TimeZoneModel: ObservableObject {
 
     /// Here first, then a few places most people deal with.
     static var starters: [ZoneCity] {
-        [here, ZoneCity(name: "London", zone: "Europe/London"), ZoneCity(name: "New York", zone: "America/New_York"),
-         ZoneCity(name: "Tokyo", zone: "Asia/Tokyo")]
+        let others = [ZoneCity(name: "London", zone: "Europe/London"), ZoneCity(name: "New York", zone: "America/New_York"),
+                      ZoneCity(name: "Tokyo", zone: "Asia/Tokyo")]
+        // Someone in London doesn't need London twice.
+        return [here] + others.filter { $0.zone != here.zone }
     }
 
     static var here: ZoneCity {
@@ -69,6 +71,20 @@ final class TimeZoneModel: ObservableObject {
     }
 
     var items: [SpotlightItem] {
+        // A time with a place Pocket doesn't know: say so, rather than quietly using local time.
+        let query = query
+        if (query.hour != nil || query.dayOffset != 0), !query.rest.isEmpty, query.city == nil {
+            let time = text.replacingOccurrences(of: query.rest, with: "", options: [.caseInsensitive, .backwards])
+                .trimmingCharacters(in: .whitespaces)
+            var rows = [SpotlightItem(id: "unknown", symbol: "questionmark.circle", title: "No place called “\(query.rest)”",
+                                      detail: "pick one below, or try a city")]
+            for city in ZoneLookup.search(query.rest, limit: 5) {
+                rows.append(SpotlightItem(id: "suggest-" + city.name + city.zone, symbol: "mappin", title: city.name,
+                                          detail: "\(time) in \(city.name)", section: rows.count == 1 ? "Did you mean" : nil,
+                                          action: { [weak self] in self?.text = "\(time) \(city.name)" }))
+            }
+            return rows
+        }
         if searching {
             let found = ZoneLookup.search(query.rest)
             guard !found.isEmpty else {

@@ -27,6 +27,14 @@ final class LinkCleanerTests: XCTestCase {
         XCTAssertNil(clean("https://example.com/watch?t=42"))
     }
 
+    func testEverythingElseIsLeftExactlyAsWritten() {
+        XCTAssertEqual(LinkCleanup.cleanString("https://example.com/search?q=c%2B%2B&utm_source=x"), "https://example.com/search?q=c%2B%2B")
+        XCTAssertEqual(LinkCleanup.cleanString("https://example.com/a?sig=abc%2Fdef&fbclid=1"), "https://example.com/a?sig=abc%2Fdef")
+        XCTAssertEqual(LinkCleanup.cleanString("https://bücher.de/suche?q=käse&gclid=2"), "https://bücher.de/suche?q=käse")
+        XCTAssertEqual(LinkCleanup.cleanString("https://example.com:8443/p?utm_medium=x&page=2#top"), "https://example.com:8443/p?page=2#top")
+        XCTAssertEqual(LinkCleanup.cleanString("https://example.com/p#/route?x=1"), nil, "a single-page app's route isn't tracking")
+    }
+
     func testRedirectsAreUnwrapped() {
         XCTAssertEqual(clean("https://www.google.com/url?sa=t&url=https%3A%2F%2Fexample.com%2Fpage%3Futm_source%3Dg&ved=2ah"),
                        "https://example.com/page")
@@ -51,20 +59,20 @@ final class LinkCleanerTests: XCTestCase {
         item.setString("https://example.com/?utm_campaign=x", forType: .string)
         item.setString("Example", forType: NSPasteboard.PasteboardType("public.url-name"))
         board.writeObjects([item])
-        XCTAssertTrue(cleaner.check())
+        XCTAssertTrue(cleaner.check(force: true))
         XCTAssertEqual(board.string(forType: .string), "https://example.com/")
         XCTAssertEqual(board.string(forType: .URL), "https://example.com/")
         XCTAssertEqual(board.string(forType: NSPasteboard.PasteboardType("public.url-name")), "Example")
-        XCTAssertFalse(cleaner.check(), "its own change isn't cleaned again")
+        XCTAssertFalse(cleaner.check(force: true), "its own change isn't cleaned again")
         // Formatted text with links is left alone (Clean Copied Text handles formatting).
         board.clearContents()
         board.setString("https://example.com/?utm_source=x", forType: .string)
         board.setData(Data("<a href='x'>x</a>".utf8), forType: .html)
-        XCTAssertFalse(cleaner.check())
+        XCTAssertFalse(cleaner.check(force: true))
         // A password manager's copy is never touched.
         board.clearContents()
         board.setString("https://example.com/?utm_source=x", forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        XCTAssertFalse(cleaner.check())
+        XCTAssertFalse(cleaner.check(force: true))
     }
 }

@@ -31,6 +31,11 @@ final class TimeZoneTests: XCTestCase {
         XCTAssertNil(ZoneLookup.parse("london").hour, "just a place")
         XCTAssertEqual(ZoneLookup.parse("london").rest, "london")
         XCTAssertNil(ZoneLookup.parse("25:00").hour)
+        let dotted = ZoneLookup.parse("8.30 tokyo")
+        XCTAssertEqual(dotted.hour, 8)
+        XCTAssertEqual(dotted.minute, 30)
+        XCTAssertEqual(dotted.city?.zone, "Asia/Tokyo")
+        XCTAssertEqual(ZoneLookup.parse("8.30pm").hour, 20)
     }
 
     func testTheMomentAndOffsets() throws {
@@ -97,6 +102,12 @@ final class ColorCodeTests: XCTestCase {
         watcher.check(force: true)
         XCTAssertEqual(history.copied.count, 1, "the same colour moves to the top instead of repeating")
         XCTAssertEqual(history.copied.first?.code, "#0a84ff")
+        // Numbers and words that happen to be hex (a 2FA code, "decade") aren't colours.
+        for text in ["123456", "decade", "20261202"] {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            XCTAssertNil(watcher.check(force: true), text)
+        }
         // Pocket's own copies aren't "copied colours".
         board.clearContents()
         board.setString("#123456", forType: .string)

@@ -18,6 +18,12 @@ final class NewToolWindowTests: XCTestCase {
         model.items.first?.action?()
         XCTAssertEqual(model.items.count, 5)
         XCTAssertEqual(TimeZoneModel(defaults: model.defaultsForTests).items.count, 5, "kept")
+        // A time with a place Pocket doesn't know says so and offers places.
+        model.text = "3pm tokio"
+        XCTAssertEqual(model.items.first?.id, "unknown")
+        XCTAssertTrue(model.items.contains { $0.title == "Tokyo" })
+        // Your own city isn't listed twice among the starters.
+        XCTAssertEqual(Set(TimeZoneModel.starters.map(\.zone)).count, TimeZoneModel.starters.count)
     }
 
     func testColorPickerRows() {

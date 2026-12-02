@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardCleaner = ClipboardCleaner()
     private let linkCleaner = ClipboardLinkCleaner()
     private static let cleanLinksKey = "cleanCopiedLinks"
+    /// Switches restored at launch don't explain themselves again.
+    private static var launching = false
     private var launcher: LauncherPanel!
     private static let cleanTextKey = "cleanCopiedText"
     private(set) var statusItem: NSStatusItem!
@@ -28,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.action = #selector(toggleLauncher)
         launcher = makeLauncher()
         if UserDefaults.standard.bool(forKey: Self.cleanTextKey) { setCleanText(true) }
+        Self.launching = true
         if UserDefaults.standard.bool(forKey: Self.cleanLinksKey) { setCleanLinks(true) }
+        Self.launching = false
         // Screenshots keeps reading new screenshots in the background once it has been turned on.
         screenshotLibrary.onClipboardNamed = { [weak self] result in self?.flashNamed(result.name) }
         screenshotLibrary.startIfEnabled()
@@ -228,9 +232,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setCleanLinks(_ enable: Bool) {
         var on = enable
-        if on, NSPasteboard.general.accessBehavior == .alwaysDeny {
+        let access = NSPasteboard.general.accessBehavior
+        if on, access == .alwaysDeny {
             explainClipboardAccess()
             on = false
+        } else if on, access != .alwaysAllow, enable != linkCleaner.isRunning, !Self.launching {
+            // It only reads copies when macOS allows that without asking each time.
+            explainClipboardAccess()
         }
         if on { linkCleaner.start() } else { linkCleaner.stop() }
         UserDefaults.standard.set(on, forKey: Self.cleanLinksKey)

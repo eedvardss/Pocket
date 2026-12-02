@@ -299,6 +299,8 @@ public final class CopiedColorWatcher {
         let types = Set(pasteboard.types?.map(\.rawValue) ?? [])
         guard types.isDisjoint(with: TextCleanup.privateMarkers), types.isDisjoint(with: TextCleanup.preservedTypes),
               let text = pasteboard.string(forType: .string), text.count <= 64,
+              // Only codes that can't be anything else: a 2FA code "123456" or the word "decade" is hex too.
+              text.contains("#") || text.contains("("),
               let color = ColorValue.parse(text) else { return nil }
         let entry = ColorEntry(color: color, code: text.trimmingCharacters(in: .whitespacesAndNewlines), copied: true)
         history.add(entry)

@@ -113,7 +113,13 @@ final class KeyboardLock: NSObject {
         if state.remaining == 0 { unlock() }
     }
 
+    /// Closing the bar calls back into `unlock`; this keeps that from going round again.
+    private var unlocking = false
+
     @objc func unlock() {
+        guard !unlocking else { return }
+        unlocking = true
+        defer { unlocking = false }
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -126,7 +132,8 @@ final class KeyboardLock: NSObject {
         timer?.invalidate()
         timer = nil
         deadline = nil
-        panel?.window?.orderOut(nil)
+        // Closed, not just hidden, so its key and mouse watchers are removed too.
+        if panel?.isOpen == true { panel?.close() } else { panel?.window?.orderOut(nil) }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }

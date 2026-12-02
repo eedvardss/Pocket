@@ -48,45 +48,84 @@ public enum LinkCleanup {
 
     /// The link without tracking, or nil when there was none to take out.
     public static func clean(_ url: URL) -> URL? {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = components.host?.lowercased() else { return nil }
+        cleanString(url.absoluteString).flatMap(URL.init(string:))
+    }
+
+    /// Whether a parameter name (as written, possibly percent-encoded) is tracking on this host.
+    static func isTracker(_ rawName: Substring, siteNames: Set<String>) -> Bool {
+        let name = (String(rawName).removingPercentEncoding ?? String(rawName)).lowercased()
+        if trackers.contains(name) || siteNames.contains(name) { return true }
+        return trackerPrefixes.contains { name.hasPrefix($0) }
+    }
+
+    /// Cleans a link as text: only the tracking parameters (and Amazon's /ref= path) are cut out, so
+    /// everything else, percent-encoding (%2B stays %2B), international domains and ports included, is
+    /// left exactly as it was written.
+    public static func cleanString(_ link: String) -> String? {
+        let lower = link.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return nil }
+        // Split into the part before the query, the query and the fragment.
+        var rest = Substring(link)
+        var fragment: Substring?
+        if let hash = rest.firstIndex(of: "#") {
+            fragment = rest[rest.index(after: hash)...]
+            rest = rest[..<hash]
+        }
+        var query: Substring?
+        if let mark = rest.firstIndex(of: "?") {
+            query = rest[rest.index(after: mark)...]
+            rest = rest[..<mark]
+        }
+        var base = String(rest)
+        // The host: after "//", up to the path, without a user or port.
+        let afterScheme = base[base.range(of: "://")!.upperBound...]
+        let authority = afterScheme.prefix { $0 != "/" }
+        let hostPart = authority.split(separator: "@").last.map(String.init) ?? ""
+        let host = (hostPart.split(separator: ":").first.map(String.init) ?? "").lowercased()
+        let path = String(afterScheme.dropFirst(authority.count))
+        guard !host.isEmpty else { return nil }
+
         // A redirect: follow it to the real address (cleaned too).
         for redirect in redirects where (host == redirect.host || host.hasSuffix("." + redirect.host) ||
                                          (redirect.host == "google.com" && host.contains("google."))) &&
-            (redirect.path.isEmpty || components.path == redirect.path) {
-            if let target = components.queryItems?.first(where: { $0.name == redirect.parameter })?.value,
-               let inner = URL(string: target), ["http", "https"].contains(inner.scheme?.lowercased() ?? "") {
-                return clean(inner) ?? inner
+            (redirect.path.isEmpty || path == redirect.path) {
+            for pair in (query ?? "").split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2, String(parts[0]) == redirect.parameter,
+                      let target = String(parts[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
+                      target.lowercased().hasPrefix("http") else { continue }
+                return cleanString(target) ?? target
             }
         }
+
         var changed = false
         // Amazon keeps a tracker in the path: /dp/B0…/ref=sr_1_1.
-        if host.contains("amazon."), let range = components.path.range(of: "/ref=") {
-            components.path = String(components.path[..<range.lowerBound])
+        if host.contains("amazon."), let range = base.range(of: "/ref=") {
+            base = String(base[..<range.lowerBound])
             changed = true
         }
         let siteNames = siteTrackers.filter { $0.hosts.contains { matches(host, $0) } }.reduce(into: Set<String>()) { $0.formUnion($1.names) }
-        if let items = components.queryItems {
-            let kept = items.filter { item in
-                let name = item.name.lowercased()
-                if trackers.contains(name) || siteNames.contains(name) { return false }
-                return !trackerPrefixes.contains { name.hasPrefix($0) }
+        if let current = query {
+            let pairs = current.split(separator: "&", omittingEmptySubsequences: false)
+            let kept = pairs.filter { pair in
+                let name = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first ?? pair
+                return !isTracker(name, siteNames: siteNames)
             }
-            if kept.count != items.count {
-                components.queryItems = kept.isEmpty ? nil : kept
+            if kept.count != pairs.count {
+                query = kept.isEmpty ? nil : Substring(kept.joined(separator: "&"))
                 changed = true
             }
         }
         // Tracking in the fragment (#utm_source=…, as some newsletters do).
-        if let fragment = components.fragment, fragment.contains("="),
-           let parts = URLComponents(string: "x:?" + fragment)?.queryItems,
-           parts.allSatisfy({ name in trackers.contains(name.name.lowercased()) || trackerPrefixes.contains { name.name.lowercased().hasPrefix($0) } }) {
-            components.fragment = nil
-            changed = true
+        if let current = fragment, current.contains("="), !current.contains("/") {
+            let pairs = current.split(separator: "&")
+            if !pairs.isEmpty, pairs.allSatisfy({ isTracker($0.split(separator: "=", maxSplits: 1).first ?? $0, siteNames: siteNames) }) {
+                fragment = nil
+                changed = true
+            }
         }
-        guard changed, let cleaned = components.url else { return nil }
-        return cleaned
+        guard changed else { return nil }
+        return base + (query.map { "?" + $0 } ?? "") + (fragment.map { "#" + $0 } ?? "")
     }
 
     /// The text with every link in it cleaned, or nil when nothing changed. Only whole links found in the
@@ -99,9 +138,9 @@ public enum LinkCleanup {
         // Back to front, so earlier ranges stay valid.
         for match in detector.matches(in: text, range: NSRange(location: 0, length: string.length)).reversed() {
             let original = string.substring(with: match.range)
-            guard original.lowercased().hasPrefix("http"), let url = URL(string: original), let cleaned = clean(url),
+            guard original.lowercased().hasPrefix("http"), let cleaned = cleanString(original),
                   let range = Range(match.range, in: result) else { continue }
-            result.replaceSubrange(range, with: cleaned.absoluteString)
+            result.replaceSubrange(range, with: cleaned)
             changed = true
         }
         return changed ? result : nil
@@ -148,12 +187,17 @@ public final class ClipboardLinkCleaner {
         timer = nil
     }
 
-    /// Cleans the clipboard's links if it changed since the last check. Returns whether it did.
+    /// Whether macOS lets Pocket read other apps' copies without asking each time.
+    public var canRead: Bool { pasteboard.accessBehavior == .alwaysAllow }
+
+    /// Cleans the clipboard's links if it changed since the last check. Returns whether it did. Copies are
+    /// only read when macOS allows it without asking (`force` is for tests), so nothing prompts on every copy.
     @discardableResult
-    public func check() -> Bool {
+    public func check(force: Bool = false) -> Bool {
         let change = pasteboard.changeCount
         guard change != lastChange else { return false }
         lastChange = change
+        guard force || canRead else { return false }
         let types = Set(pasteboard.types?.map(\.rawValue) ?? [])
         // "dyn." types are macOS's own aliases of the others.
         let meaningful = types.filter { !$0.hasPrefix("dyn.") }

@@ -123,6 +123,8 @@ final class ColorPickerModel: ObservableObject {
             pick()
             return true
         case .command("c"):
+            // Text selected in the field is copied as usual.
+            if let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.selectedRange().length > 0 { return false }
             copy(color.hex, row: "format-HEX")
             return true
         default:

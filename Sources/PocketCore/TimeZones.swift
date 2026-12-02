@@ -74,7 +74,38 @@ public enum ZoneLookup {
                 if !found.contains(where: { $0.name == entry.city.name }) { found.append(entry.city) }
             }
         }
+        // Nothing close by spelling: places a letter or two off ("tokio", "lisbonn").
+        if found.isEmpty, key.count >= 4 {
+            let allowed = key.count >= 7 ? 2 : 1
+            var near: [(key: String, distance: Int, city: ZoneCity)] = []
+            for entry in all where entry.key.count > 2 {
+                let off = distance(entry.key, key)
+                if off <= allowed { near.append((entry.key, off, entry.city)) }
+            }
+            near.sort { first, second in
+                first.distance != second.distance ? first.distance < second.distance : first.key < second.key
+            }
+            for candidate in near where !found.contains(where: { $0.name == candidate.city.name }) {
+                found.append(candidate.city)
+            }
+        }
         return Array(found.prefix(limit))
+    }
+
+    /// How many letters must change to turn one word into the other.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        guard !a.isEmpty else { return b.count }
+        guard !b.isEmpty else { return a.count }
+        var previous = Array(0...b.count)
+        for i in 1...a.count {
+            var current = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            previous = current
+        }
+        return previous[b.count]
     }
 
     /// The one place `text` names exactly, if any.
@@ -98,7 +129,9 @@ public enum ZoneLookup {
     /// Reads "3pm", "15:30", "9:30 am", "noon", "midnight", "now", with "today", "tomorrow" or "yesterday",
     /// and a place before or after ("tokyo 9am", "9am in Tokyo").
     public static func parse(_ text: String) -> Query {
-        var words = fold(text).lowercased().split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+        // "8.30" is how many write half past eight.
+        let dotted = text.replacingOccurrences(of: #"(\d)\.(\d)"#, with: "$1:$2", options: .regularExpression)
+        var words = fold(dotted).lowercased().split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
         var query = Query(hour: nil, minute: 0, dayOffset: 0, city: nil, rest: "")
         var timeFound = false
         var index = 0

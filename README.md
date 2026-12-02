@@ -180,7 +180,7 @@ Your cities with their time now, the day and the difference from here. Type a ti
 
 ### Clean Copied Links
 
-A menu switch, like Clean Copied Text: links you copy lose their tracking (`utm_` tags, `fbclid`, `gclid` and other click IDs, YouTube and Spotify `si`, X share codes, Amazon `ref` paths, LinkedIn `trk`), and redirect links (Google, Facebook, Reddit) are unwrapped to where they go. Anything a page needs, such as a video's start time or a search, stays. Only plain copies (a link, or text with links) are touched; formatted text, files and password managers' copies are left alone.
+A menu switch, like Clean Copied Text: links you copy lose their tracking (`utm_` tags, `fbclid`, `gclid` and other click IDs, YouTube and Spotify `si`, X share codes, Amazon `ref` paths, LinkedIn `trk`), and redirect links (Google, Facebook, Reddit) are unwrapped to where they go. Anything a page needs, such as a video's start time or a search, stays. Only plain copies (a link, or text with links) are touched, and only the tracking is cut out: every other character of the link stays exactly as it was. Formatted text, files and password managers' copies are left alone. Pocket reads copies only when it's allowed in System Settings › Privacy & Security › Paste from Other Apps, so macOS never asks on every copy.
 
 ### Lock Keyboard
 
