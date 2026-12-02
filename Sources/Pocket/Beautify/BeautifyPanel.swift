@@ -20,6 +20,9 @@ final class BeautifyModel: ObservableObject {
     @Published var style: BeautifyStyle {
         didSet {
             guard style != oldValue else { return }
+            if style.seed != oldValue.seed, let small {
+                swatches[.random] = Beautifier.swatch(.random, picture: small, seed: style.seed)
+            }
             if let data = try? JSONEncoder().encode(style) { defaults.set(data, forKey: Self.styleKey) }
             saved = nil
             copied = false
@@ -41,6 +44,20 @@ final class BeautifyModel: ObservableObject {
     func nextBackdrop() { style.backdrop = next(style.backdrop) }
     func nextPadding() { style.padding = next(style.padding) }
     func nextSize() { style.size = next(style.size) }
+    func nextCorners() { style.corners = next(style.corners) }
+
+    /// A new random backdrop (and switches to it).
+    func shuffle() {
+        var updated = style
+        updated.backdrop = .random
+        updated.seed = UInt64.random(in: 1...UInt64.max)
+        style = updated
+    }
+
+    /// Choosing the random backdrop again draws a new one.
+    func choose(_ backdrop: BeautifyStyle.Backdrop) {
+        if backdrop == .random && style.backdrop == .random { shuffle() } else { style.backdrop = backdrop }
+    }
 
     private func next<T: CaseIterable & Equatable>(_ value: T) -> T {
         let all = Array(T.allCases)
@@ -78,12 +95,13 @@ final class BeautifyModel: ObservableObject {
             // Esc puts this picture away first; a second Esc closes the window.
             startOver()
         // Single keys change the style (shown on the controls' tooltips).
-        case .typed(let key) where original != nil && ["b", "p", "s", "r", "d"].contains(key.lowercased()):
+        case .typed(let key) where original != nil && ["b", "n", "p", "s", "r", "d"].contains(key.lowercased()):
             switch key.lowercased() {
             case "b": nextBackdrop()
             case "p": nextPadding()
             case "s": nextSize()
-            case "r": style.rounded.toggle()
+            case "n": shuffle()
+            case "r": nextCorners()
             default: style.shadow.toggle()
             }
         default:
@@ -153,7 +171,7 @@ final class BeautifyModel: ObservableObject {
         let small = Beautifier.scaled(image, longest: 1100)
         self.small = small
         swatches = Dictionary(uniqueKeysWithValues: BeautifyStyle.Backdrop.allCases.compactMap { backdrop in
-            Beautifier.swatch(backdrop, picture: small).map { (backdrop, $0) }
+            Beautifier.swatch(backdrop, picture: small, seed: style.seed).map { (backdrop, $0) }
         })
         // The first preview is made straight away, so the window never opens empty.
         preview = Beautifier.render(small, style: style)
@@ -252,10 +270,21 @@ struct BeautifyPreview: View {
                 ForEach(BeautifyStyle.Backdrop.allCases, id: \.self) { backdrop in swatch(backdrop) }
             }
             HStack(spacing: 8) {
-                chip("square.dashed", model.style.padding.title, help: "Padding (P)", on: true) { model.nextPadding() }
-                chip("aspectratio", model.style.size.title, help: "Size (S)", on: true) { model.nextSize() }
-                chip("app", "Corners", help: "Rounded corners (R)", on: model.style.rounded) { model.style.rounded.toggle() }
-                chip("square.filled.on.square", "Shadow", help: "Shadow (D)", on: model.style.shadow) { model.style.shadow.toggle() }
+                chip("square.dashed", "Padding", model.style.padding.title, help: "Padding (P)", on: true,
+                     options: BeautifyStyle.Padding.allCases.map { padding in (padding.title, model.style.padding == padding, { model.style.padding = padding }) }) {
+                    model.nextPadding()
+                }
+                chip("aspectratio", "Size", model.style.size.title, help: "Size (S)", on: true,
+                     options: BeautifyStyle.Size.allCases.map { size in (size.title, model.style.size == size, { model.style.size = size }) }) {
+                    model.nextSize()
+                }
+                chip("app", "Corners", model.style.corners.title, help: "How round the corners are (R)", on: model.style.corners != .none,
+                     options: BeautifyStyle.Corners.allCases.map { corners in (corners.title, model.style.corners == corners, { model.style.corners = corners }) }) {
+                    model.nextCorners()
+                }
+                chip("square.filled.on.square", "Shadow", nil, help: "Shadow (D)", on: model.style.shadow, options: []) {
+                    model.style.shadow.toggle()
+                }
             }
         }
         .padding(16)
@@ -263,10 +292,16 @@ struct BeautifyPreview: View {
 
     private func swatch(_ backdrop: BeautifyStyle.Backdrop) -> some View {
         let chosen = model.style.backdrop == backdrop
-        return Button { model.style.backdrop = backdrop } label: {
+        return Button { model.choose(backdrop) } label: {
             ZStack {
                 if backdrop == .clear { Checkerboard() }
                 if let image = model.swatches[backdrop] { Image(decorative: image, scale: 1).resizable() }
+                if backdrop == .random {
+                    Image(systemName: "dice.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                }
             }
             .frame(width: 24, height: 24)
             .clipShape(Circle())
@@ -275,17 +310,22 @@ struct BeautifyPreview: View {
             .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: chosen ? 2 : 0))
         }
         .buttonStyle(.plain)
-        .help("\(backdrop.title) (B for the next)")
+        .help(backdrop == .random ? "Random: click again for another (N)" : "\(backdrop.title) (B for the next)")
         .accessibilityLabel(backdrop.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    /// A small switch or stepper: what it is and how it's set, lit when on.
-    private func chip(_ symbol: String, _ title: String, help: String, on: Bool, action: @escaping () -> Void) -> some View {
+    /// A small switch or stepper: what it is and how it's set, lit when on. A click steps to the next setting;
+    /// a right-click lists them all.
+    private func chip(_ symbol: String, _ title: String, _ value: String?, help: String, on: Bool,
+                      options: [(title: String, chosen: Bool, pick: () -> Void)], action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .medium))
                 Text(title).font(.system(size: 12, weight: .medium))
+                if let value {
+                    Text(value).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
             }
             .foregroundStyle(on ? .primary : .secondary)
             .padding(.horizontal, 10)
@@ -296,7 +336,14 @@ struct BeautifyPreview: View {
         }
         .buttonStyle(.plain)
         .help(help)
-        .accessibilityValue(on ? "On" : "Off")
+        .contextMenu {
+            ForEach(options.indices, id: \.self) { index in
+                Button { options[index].pick() } label: {
+                    if options[index].chosen { Label(options[index].title, systemImage: "checkmark") } else { Text(options[index].title) }
+                }
+            }
+        }
+        .accessibilityValue(value ?? (on ? "On" : "Off"))
     }
 }
 

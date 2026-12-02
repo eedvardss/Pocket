@@ -40,6 +40,15 @@ final class BeautifyWindowTests: XCTestCase {
         XCTAssertEqual(model.style.backdrop, .dawn, "B moves to the next background")
         XCTAssertTrue(model.handle(.typed("D")))
         XCTAssertFalse(model.style.shadow)
+        XCTAssertTrue(model.handle(.typed("r")))
+        XCTAssertEqual(model.style.corners, .medium, "R makes the corners rounder")
+        let firstSeed = model.style.seed
+        XCTAssertTrue(model.handle(.typed("n")))
+        XCTAssertEqual(model.style.backdrop, .random)
+        XCTAssertNotEqual(model.style.seed, firstSeed, "N draws a new random backdrop")
+        let secondSeed = model.style.seed
+        model.choose(.random)
+        XCTAssertNotEqual(model.style.seed, secondSeed, "choosing Random again draws another")
         XCTAssertFalse(model.handle(.typed("x")), "other keys aren't taken")
     }
 
@@ -86,9 +95,11 @@ final class BeautifyWindowTests: XCTestCase {
         let model = BeautifyModel(defaults: store, pasteboard: board())
         model.style.backdrop = .sunset
         model.style.shadow = false
+        model.style.corners = .large
         let again = BeautifyModel(defaults: store, pasteboard: board())
         XCTAssertEqual(again.style.backdrop, .sunset)
         XCTAssertFalse(again.style.shadow)
+        XCTAssertEqual(again.style.corners, .large)
     }
 
     /// The picture always gets its room: everything fits under the window's top on this screen.
@@ -115,13 +126,26 @@ final class BeautifyWindowTests: XCTestCase {
         let midnight = BeautifyModel(defaults: defaults(), pasteboard: board())
         midnight.show(Self.screenshot(), name: "Calendar", source: nil)
         let sunset = BeautifyModel(defaults: defaults(), pasteboard: board())
-        sunset.style = BeautifyStyle(backdrop: .sunset, size: .wide)
+        sunset.style = BeautifyStyle(backdrop: .random, size: .wide, corners: .extraLarge, seed: 20261202)
         sunset.show(Self.screenshot("Xcode", ["No such module 'Alamofire'", "Build failed"]), name: "Xcode", source: nil)
         try SpotlightRendering.renderTool("Beautify", states: [
             ("1 choose", false, AnyView(BeautifyView(model: empty))),
             ("2 midnight", true, AnyView(BeautifyView(model: midnight))),
-            ("3 sunset 16:9", false, AnyView(BeautifyView(model: sunset))),
+            ("3 random, round 16:9", false, AnyView(BeautifyView(model: sunset))),
         ], canvas: CGSize(width: 960, height: 1000), readme: ["2 midnight": "beautify"])
+        // Six random backdrops side by side, with every corner level, to judge them by eye.
+        if let folder = try SpotlightRendering.folder("Beautify") {
+            var samples: [(name: String, url: URL)] = []
+            for (index, seed) in [UInt64(7), 21, 99, 512, 4096, 90210].enumerated() {
+                let corners = BeautifyStyle.Corners.allCases[(index % 5)]
+                let style = BeautifyStyle(backdrop: .random, padding: .large, corners: corners, seed: seed)
+                let url = folder.appendingPathComponent("random \(seed).png")
+                let image = try XCTUnwrap(Beautifier.render(Self.screenshot(), style: style))
+                try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
+                samples.append(("seed \(seed), corners \(corners.title)", url))
+            }
+            try SpotlightRendering.overview("Random backdrops", samples, columns: 3, to: folder.appendingPathComponent("Random.png"))
+        }
         // What Beautify makes, at full size, for the README.
         if let out = ProcessInfo.processInfo.environment["POCKET_README_OUT"],
            let result = Beautifier.render(Self.screenshot(), style: BeautifyStyle(backdrop: .midnight, padding: .medium)),

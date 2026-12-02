@@ -116,10 +116,13 @@ Choose, drop or paste (⌘V) a screenshot, or right-click one in Screenshots and
 
 The screenshot is shown as it will look, with the style underneath it:
 
-- **Background** (B steps to the next). Midnight, Dawn, Ocean, Forest and Sunset glows, the screenshot itself blurred behind it, plain light or dark, or transparent: click a swatch.
+- **Background** (B steps to the next). Midnight, Dawn, Ocean, Forest and Sunset glows, **Random** (the dice: orbs of colours that go together, on a deep or pale base, different every time; click it again or press N for another), the screenshot itself blurred behind it, plain light or dark, or transparent: click a swatch.
 - **Padding** (P). Small, medium or large, measured from the screenshot's size so the look is the same at any resolution.
 - **Size** (S). Fit, or a fixed 16:9, 4:3 or square, for posts and slides.
-- **Corners** (R) and **Shadow** (D), each on or off.
+- **Corners** (R). Square, small, medium, large or extra round, measured from the screenshot's size.
+- **Shadow** (D), on or off.
+
+Click a control to step to its next setting, or right-click it to pick one.
 
 For another picture, paste it (⌘V) over the current one, or press Esc or **Another Picture** to go back to the start, where a picture you've just copied is offered first (↩ pastes it). A second Esc closes the window.
 

@@ -66,8 +66,47 @@ final class BeautifyTests: XCTestCase {
         XCTAssertEqual(pixel(result, pad + 20, pad + 20)[3], 255)
         XCTAssertEqual(pixel(result, 2, 2)[3], 0, "a transparent backdrop is transparent")
 
-        let square = try XCTUnwrap(Beautifier.render(shot, style: BeautifyStyle(backdrop: .clear, rounded: false, shadow: false)))
+        let square = try XCTUnwrap(Beautifier.render(shot, style: BeautifyStyle(backdrop: .clear, corners: .none, shadow: false)))
         XCTAssertEqual(pixel(square, pad, pad), pixel(shot, 0, 0), "square corners when rounding is off")
+    }
+
+    func testCornersGetRounderStepByStep() throws {
+        let shot = screenshot()
+        // How far along the top edge the corner is cut away: grows with each step.
+        var cut: [Int] = []
+        for corners in BeautifyStyle.Corners.allCases {
+            let result = try XCTUnwrap(Beautifier.render(shot, style: BeautifyStyle(backdrop: .clear, corners: corners, shadow: false)))
+            let pad = (result.width - 400) / 2
+            cut.append((0..<150).first { pixel(result, pad + $0, pad)[3] == 255 } ?? 150)
+        }
+        XCTAssertEqual(cut[0], 0, "square corners aren't cut at all")
+        XCTAssertEqual(cut, cut.sorted(), "\(cut)")
+        XCTAssertEqual(Set(cut).count, cut.count, "every step is rounder than the last: \(cut)")
+        XCTAssertGreaterThan(cut.last!, 30, "the roundest is clearly round")
+    }
+
+    func testRandomBackdropsDifferBySeedAndRepeatForTheSameOne() throws {
+        let shot = screenshot()
+        func corner(_ seed: UInt64) throws -> [UInt8] {
+            let result = try XCTUnwrap(Beautifier.render(shot, style: BeautifyStyle(backdrop: .random, padding: .large, seed: seed)))
+            return pixel(result, 12, 12) + pixel(result, result.width - 12, result.height - 12)
+        }
+        XCTAssertEqual(try corner(42), try corner(42), "the same seed draws the same backdrop, so saving matches the preview")
+        let others = try Set((1...6).map { try corner(UInt64($0) * 7919).description })
+        XCTAssertGreaterThan(others.count, 4, "different seeds look different")
+    }
+
+    func testStylesSavedBeforeCornerLevelsStillOpen() throws {
+        let old = #"{"backdrop":"ocean","padding":"large","size":"square","rounded":false,"shadow":true}"#
+        let style = try JSONDecoder().decode(BeautifyStyle.self, from: Data(old.utf8))
+        XCTAssertEqual(style.backdrop, .ocean)
+        XCTAssertEqual(style.corners, .none, "rounding off becomes square corners")
+        let rounded = try JSONDecoder().decode(BeautifyStyle.self, from: Data(#"{"rounded":true}"#.utf8))
+        XCTAssertEqual(rounded.corners, .small)
+        XCTAssertEqual(rounded.backdrop, .midnight, "anything missing keeps its default")
+        let again = try JSONDecoder().decode(BeautifyStyle.self, from: JSONEncoder().encode(BeautifyStyle(corners: .extraLarge, seed: 99)))
+        XCTAssertEqual(again.corners, .extraLarge)
+        XCTAssertEqual(again.seed, 99)
     }
 
     func testShadowFallsBelowThePicture() throws {
