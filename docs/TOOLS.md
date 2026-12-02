@@ -4,6 +4,8 @@ Everything each tool does, every option and shortcut. The [README](../README.md)
 
 Click the menu bar icon and start typing to find a tool by its name or by what it's for: "zip" finds Compress, "colour" Color Picker, "clock" Time Zones, "cutout" Remove Background. ↩ opens the best match, Delete takes back a letter and Esc clears the search before it closes the menu. The first nine rows keep their ⌘1…⌘9 shortcuts while you search. The standard editing shortcuts (⌘C, ⌘V, ⌘Z and so on) work throughout.
 
+<img src="images/menu-search.jpg" width="320" alt="The menu with pic typed, showing Color Picker and Photo Editor">
+
 ## Download
 
 Paste a link and press **Save**. The ⋯ menu chooses **Video** or **Pictures**, a quality cap (Best, 2160p … 480p) and the save folder, and these choices are remembered. The saved file is revealed in Finder.
