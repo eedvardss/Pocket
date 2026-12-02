@@ -11,7 +11,7 @@ I didn't want to hand my files and data to sketchy third-party websites, so ever
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-0A84FF)
 
-<img src="docs/images/menu.jpg" width="300" alt="Pocket's menu: Download, Blackout, Convert, Compress, Sketch, Lyrics, Speed Test, Mac Check, Screenshots, Photo Editor, PDF, Remove Background, Color Picker and Time Zones, then Lock Keyboard, Clean Copied Text, Clean Copied Links and Quit Pocket">
+<img src="docs/images/menu.jpg" width="300" alt="Pocket's menu: Download, Blackout, Convert, Compress, Sketch, Lyrics, Speed Test, Mac Check, Screenshots, Photo Editor, Beautify, PDF, Remove Background, Color Picker and Time Zones, then Lock Keyboard, Clean Copied Text, Clean Copied Links and Quit Pocket">
 
 No Dock icon and no main window: click the icon, pick a tool, and it opens in its own small window.<br>
 Start typing to find one. "zip" finds Compress, "colour" Color Picker, "clock" Time Zones.
@@ -41,6 +41,16 @@ Start typing to find one. "zip" finds Compress, "colour" Color Picker, "clock" T
 <td valign="top">
 <img src="docs/images/screenshots.jpg" alt="Screenshots listing four screenshots by their new names, such as lemon-pasta-two and boarding-pass"><br>
 <b>Screenshots</b>: names your screenshots by what's in them and finds any of them by its words.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/beautify.jpg" alt="Beautify with a screenshot previewed on a dark glowing backdrop, a row of backdrop swatches, and Copy, Save and style options"><br>
+<b>Beautify</b>: put a screenshot on a backdrop with room around it, rounded corners and a soft shadow, ready to share.
+</td>
+<td valign="top">
+<img src="docs/images/beautify-result.jpg" alt="A screenshot of a calendar app, beautified: rounded corners and a shadow on a dark purple and blue backdrop"><br>
+What it makes: copy it straight into a chat, a post or a slide, or save it as a PNG.
 </td>
 </tr>
 </table>

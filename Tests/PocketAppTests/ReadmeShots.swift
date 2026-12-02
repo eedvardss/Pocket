@@ -18,7 +18,7 @@ final class ReadmeShots: XCTestCase {
             ("arrow.down.circle", "Download"), ("eye.slash", "Blackout"), ("arrow.triangle.2.circlepath", "Convert"),
             ("arrow.down.right.and.arrow.up.left", "Compress"), ("pencil.and.scribble", "Sketch"), ("music.note", "Lyrics"),
             ("gauge.with.dots.needle.67percent", "Speed Test"), ("stethoscope", "Mac Check"), ("camera.viewfinder", "Screenshots"),
-            ("camera.filters", "Photo Editor"), ("doc.richtext", "PDF"), ("person.and.background.dotted", "Remove Background"),
+            ("camera.filters", "Photo Editor"), ("sparkles.rectangle.stack", "Beautify"), ("doc.richtext", "PDF"), ("person.and.background.dotted", "Remove Background"),
             ("eyedropper", "Color Picker"), ("globe", "Time Zones"),
         ]
         model.tools = tools.map { LauncherModel.Item(symbol: $0.0, title: $0.1) {} }

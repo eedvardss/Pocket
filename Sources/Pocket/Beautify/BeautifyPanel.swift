@@ -1,0 +1,277 @@
+import Cocoa
+import PocketCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class BeautifyModel: ObservableObject {
+    /// Where the picture came from (nil when pasted).
+    @Published private(set) var source: URL?
+    @Published private(set) var name = ""
+    @Published private(set) var original: CGImage?
+    /// The picture as it will look, made from a smaller copy so changes show at once.
+    @Published private(set) var preview: CGImage?
+    @Published private(set) var swatches: [BeautifyStyle.Backdrop: CGImage] = [:]
+    @Published private(set) var saved: URL?
+    @Published private(set) var copied = false
+    @Published private(set) var busy = false
+    @Published var selection = 0
+    @Published var dropping = false
+    @Published var style: BeautifyStyle {
+        didSet {
+            guard style != oldValue else { return }
+            if let data = try? JSONEncoder().encode(style) { defaults.set(data, forKey: Self.styleKey) }
+            saved = nil
+            copied = false
+            renderPreview()
+        }
+    }
+
+    static let styleKey = "beautifyStyle"
+    private let defaults: UserDefaults
+    private var small: CGImage?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        style = defaults.data(forKey: Self.styleKey).flatMap { try? JSONDecoder().decode(BeautifyStyle.self, from: $0) } ?? BeautifyStyle()
+    }
+
+    private func next<T: CaseIterable & Equatable>(_ value: T) -> T {
+        let all = Array(T.allCases)
+        return all[((all.firstIndex(of: value) ?? 0) + 1) % all.count]
+    }
+
+    var items: [SpotlightItem] {
+        guard original != nil else {
+            return [SpotlightItem(id: "choose", symbol: "photo", title: "Choose a Picture…", detail: "or drop or paste one",
+                                  action: { [weak self] in self?.choose() }),
+                    SpotlightItem(id: "paste", symbol: "doc.on.clipboard", title: "Paste", detail: "a copied screenshot or file",
+                                  action: { [weak self] in self?.paste() })]
+        }
+        return [
+            SpotlightItem(id: "copy", symbol: copied ? "checkmark" : "doc.on.doc", title: copied ? "Copied" : "Copy",
+                          detail: "as a PNG, ready to paste", action: { [weak self] in self?.copy() }),
+            SpotlightItem(id: "save", symbol: "square.and.arrow.down", title: saved == nil ? "Save as PNG" : "Saved",
+                          detail: saved?.lastPathComponent ?? (source == nil ? "choose where" : "next to the original"),
+                          action: { [weak self] in self?.save() }),
+            SpotlightItem(id: "backdrop", symbol: "paintpalette", title: "Background", detail: style.backdrop.title, section: "Style",
+                          action: { [weak self] in guard let self else { return }; style.backdrop = next(style.backdrop) }),
+            SpotlightItem(id: "padding", symbol: "square.dashed", title: "Padding", detail: style.padding.title,
+                          action: { [weak self] in guard let self else { return }; style.padding = next(style.padding) }),
+            SpotlightItem(id: "size", symbol: "aspectratio", title: "Size", detail: style.size.title,
+                          action: { [weak self] in guard let self else { return }; style.size = next(style.size) }),
+            SpotlightItem(id: "rounded", symbol: "app", title: "Rounded Corners", detail: style.rounded ? "On" : "Off",
+                          action: { [weak self] in self?.style.rounded.toggle() }),
+            SpotlightItem(id: "shadow", symbol: "square.filled.on.square", title: "Shadow", detail: style.shadow ? "On" : "Off",
+                          action: { [weak self] in self?.style.shadow.toggle() }),
+            SpotlightItem(id: "again", symbol: "arrow.counterclockwise", title: "Another Picture", separatorAbove: true,
+                          action: { [weak self] in self?.choose() }),
+        ]
+    }
+
+    func handle(_ key: SpotlightKey) -> Bool {
+        switch key {
+        case .command("o"): choose()
+        case .command("v"): paste()
+        case .command("s"): save()
+        case .command("c"): copy()
+        default:
+            var selected = selection
+            let used = items.handle(key, selection: &selected)
+            selection = selected
+            return used
+        }
+        return true
+    }
+
+    // MARK: Opening
+
+    func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(url)
+    }
+
+    func paste() {
+        switch PastedDocument.read(from: .general) {
+        case .file(let url):
+            open(url)
+        case .data(let data) where NSBitmapImageRep(data: data)?.cgImage != nil:
+            show(NSBitmapImageRep(data: data)!.cgImage!, name: "Screenshot", source: nil)
+        default:
+            Dialogs.showError(PocketError("Copy a screenshot or a picture, then paste it here."))
+        }
+    }
+
+    func open(_ url: URL) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            return Dialogs.showError(PocketError("“\(url.lastPathComponent)” isn’t a picture Pocket can open."))
+        }
+        show(image, name: url.deletingPathExtension().lastPathComponent, source: url)
+    }
+
+    /// Shows a picture with the current style (also for tests and design renders).
+    func show(_ image: CGImage, name: String, source: URL?) {
+        original = image
+        self.name = name
+        self.source = source
+        saved = nil
+        copied = false
+        selection = 0
+        let small = Beautifier.scaled(image, longest: 1100)
+        self.small = small
+        swatches = Dictionary(uniqueKeysWithValues: BeautifyStyle.Backdrop.allCases.compactMap { backdrop in
+            Beautifier.swatch(backdrop, picture: small).map { (backdrop, $0) }
+        })
+        // The first preview is made straight away, so the window never opens empty.
+        preview = Beautifier.render(small, style: style)
+    }
+
+    /// Which preview is current: an older one finishing late is dropped.
+    private var generation = 0
+
+    private func renderPreview() {
+        guard let small else { return }
+        generation += 1
+        let current = generation, style = style
+        Task {
+            let image = await Task.detached(priority: .userInitiated) { Beautifier.render(small, style: style) }.value
+            guard current == generation else { return }
+            preview = image
+        }
+    }
+
+    // MARK: Results
+
+    /// The finished picture at full size, as PNG.
+    private func png() async -> Data? {
+        guard let original else { return nil }
+        busy = true
+        defer { busy = false }
+        let style = style
+        let image = await Task.detached(priority: .userInitiated) { Beautifier.render(original, style: style) }.value
+        return image.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
+    func copy() {
+        guard original != nil, !busy else { return }
+        Task {
+            guard let data = await png() else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setData(data, forType: .png)
+            copied = true
+        }
+    }
+
+    func save() {
+        guard original != nil, !busy else { return }
+        var destination: URL
+        if let source {
+            destination = FileNaming.unique(source.deletingLastPathComponent().appendingPathComponent(name + "-beautified.png"))
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "\(name)-beautified.png"
+            panel.allowedContentTypes = [.png]
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
+        }
+        let replacing = source == nil
+        Task {
+            guard let data = await png() else { return }
+            do {
+                // The save panel has already asked about replacing a file; next to the original, never replace.
+                try data.write(to: destination, options: replacing ? .atomic : .withoutOverwriting)
+                saved = destination
+                Dialogs.reveal([destination])
+            } catch {
+                Dialogs.showError(error)
+            }
+        }
+    }
+}
+
+/// The finished look, with the backgrounds to choose from underneath.
+struct BeautifyPreview: View {
+    @ObservedObject var model: BeautifyModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let preview = model.preview {
+                let ratio = CGFloat(preview.width) / CGFloat(max(1, preview.height))
+                Image(decorative: preview, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .background { if model.style.backdrop == .clear { Checkerboard() } }
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(maxWidth: .infinity, maxHeight: 300)
+            }
+            HStack(spacing: 10) {
+                ForEach(BeautifyStyle.Backdrop.allCases, id: \.self) { backdrop in swatch(backdrop) }
+            }
+        }
+        .padding(16)
+    }
+
+    private func swatch(_ backdrop: BeautifyStyle.Backdrop) -> some View {
+        let chosen = model.style.backdrop == backdrop
+        return Button { model.style.backdrop = backdrop } label: {
+            ZStack {
+                if backdrop == .clear { Checkerboard() }
+                if let image = model.swatches[backdrop] { Image(decorative: image, scale: 1).resizable() }
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1))
+            .padding(3)
+            .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: chosen ? 2 : 0))
+        }
+        .buttonStyle(.plain)
+        .help(backdrop.title)
+        .accessibilityLabel(backdrop.title)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+struct BeautifyView: View {
+    @ObservedObject var model: BeautifyModel
+
+    private var barText: String {
+        if model.dropping { return "Drop to beautify" }
+        if model.original != nil { return model.name }
+        return "Beautify a screenshot"
+    }
+
+    var body: some View {
+        VStack(spacing: Spot.gap) {
+            SpotlightBar(symbol: "sparkles.rectangle.stack") {
+                SpotlightBarText(text: barText)
+                    .foregroundStyle(model.original == nil ? .secondary : .primary)
+            } trailing: {
+                if model.busy { SpotlightRing(fraction: nil) }
+            }
+            if model.original != nil {
+                BeautifyPreview(model: model)
+                    .frame(width: Spot.width)
+                    .spotlightSurface(cornerRadius: Spot.panelRadius)
+                    .spotlightTransition(.panel)
+            }
+            SpotlightList { SpotlightItems(items: model.items, selection: $model.selection) }
+                .spotlightTransition(.panel)
+        }
+        .spotlightMotion(model.original == nil)
+        .spotlightMotion(model.selection)
+        .fileDrop(isTargeted: $model.dropping) { urls in if let url = urls.first { model.open(url) } }
+    }
+}
+
+final class BeautifyPanel: SpotlightPanel {
+    let model = BeautifyModel()
+
+    init() {
+        super.init(BeautifyView(model: model))
+        onKey = { [weak self] key in self?.model.handle(key) ?? false }
+    }
+}

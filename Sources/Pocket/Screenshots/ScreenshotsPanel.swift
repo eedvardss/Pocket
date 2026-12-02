@@ -364,6 +364,7 @@ struct ScreenshotsView: View {
         Button("Show in Finder") { Dialogs.reveal([entry.url]) }
         Divider()
         if ScreenshotReading.imageExtensions.contains(entry.url.pathExtension.lowercased()) {
+            Button("Beautify…") { (NSApp.delegate as? AppDelegate)?.openInBeautify(entry.url) }
             Button("Edit in Photo Editor") { (NSApp.delegate as? AppDelegate)?.openInPhotoEditor(entry.url) }
             Button("Black Out…") { (NSApp.delegate as? AppDelegate)?.openInBlackout(entry.url) }
             Button("Mark Up in Sketch") {

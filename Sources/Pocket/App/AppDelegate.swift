@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("stethoscope", "Mac Check") { [weak self] in self?.macCheck() },
             item("camera.viewfinder", "Screenshots") { [weak self] in self?.screenshots() },
             item("camera.filters", "Photo Editor") { [weak self] in self?.photoEditor() },
+            item("sparkles.rectangle.stack", "Beautify") { [weak self] in self?.beautify() },
             item("doc.richtext", "PDF") { [weak self] in self?.pdf() },
             item("person.and.background.dotted", "Remove Background") { [weak self] in self?.removeBackground() },
             item("eyedropper", "Color Picker") { [weak self] in self?.colorPicker() },
@@ -142,6 +143,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !files.isEmpty { (panels["pdf"] as? PDFStudioPanel)?.open(files.map { URL(fileURLWithPath: $0) }) }
         }
         if arguments.contains("--background") { removeBackground() }
+        if let index = arguments.firstIndex(of: "--beautify") {
+            // `--beautify picture.png` opens that picture straight away.
+            let next = arguments.index(after: index)
+            if next < arguments.endIndex, FileManager.default.fileExists(atPath: arguments[next]) {
+                openInBeautify(URL(fileURLWithPath: arguments[next]))
+            } else {
+                beautify()
+            }
+        }
         if arguments.contains("--colors") { colorPicker() }
         if arguments.contains("--timezones") { timeZones() }
         if arguments.contains("--sketch") { sketch() }
@@ -184,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return panel
         }
     }
+    @objc func beautify() { show("beautify") { BeautifyPanel() } }
     @objc func colorPicker() { show("colors") { [unowned self] in ColorPickerPanel(history: colorHistory, watcher: colorWatcher) } }
     @objc func timeZones() { show("timezones") { TimeZonePanel() } }
 
@@ -203,6 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openInBlackout(_ url: URL) {
         show("blackout") { BlackoutPanel() }
         (panels["blackout"] as? BlackoutPanel)?.model.load({ try RedactionDocument(url: url) }, source: url)
+    }
+
+    /// Opens a picture in Beautify; the beautified copy is saved next to it, the picture itself never changes.
+    func openInBeautify(_ url: URL) {
+        show("beautify") { BeautifyPanel() }
+        (panels["beautify"] as? BeautifyPanel)?.model.open(url)
     }
 
     /// Opens a picture in Photo Editor as a new project. The file itself is never changed.

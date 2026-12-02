@@ -43,6 +43,7 @@ final class LauncherModel: ObservableObject {
         "Mac Check": ["slow", "hot", "fan", "disk", "space", "battery", "cpu"],
         "Screenshots": ["screen", "capture", "rename"],
         "Photo Editor": ["edit", "picture", "image", "crop", "filter", "adjust"],
+        "Beautify": ["screenshot", "pretty", "mockup", "frame", "share", "backdrop", "gradient", "shadow"],
         "PDF": ["merge", "split", "pages", "document", "sign", "watermark", "ocr", "scan"],
         "Remove Background": ["cutout", "cut out", "subject", "transparent", "lift"],
         "Color Picker": ["colour", "eyedropper", "hex", "rgb", "palette"],

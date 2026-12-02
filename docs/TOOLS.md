@@ -89,7 +89,7 @@ Turn it on once and Pocket reads each new screenshot or screen recording macOS s
 - **Clipboard screenshots get a name too.** If you take screenshots to the clipboard (⌃⇧⌘4, or the clipboard as the Screenshot app's destination), within a tenth of a second Pocket adds a file to the clipboard next to the untouched image, under an instant name such as `screenshot-16.10.03.png`, and names it on the Mac a moment later (about 0.75 s) by what it shows, the way a person would put it: `youtube-video-of-bunnies.png`, `plan-for-screenshot-app.png`. Pasting into Finder, a chat or a web upload gives that file; apps that only take images still get the image. Copies pasted into folders before the name was ready are found by that instant name and their exact content and renamed in place for two minutes (a file already there is never overwritten; Library, app containers, the Trash and iCloud placeholders are skipped). Uploads to chats and websites can't be renamed afterwards: they keep the name they were pasted with. The app in front is passed to the model only as a hint, never added to the name; names never just repeat a file name or a quoted line shown on screen. Screenshots are recognised by the "Screenshot" tag macOS writes into them, so other copied images are left alone, and the clipboard is only updated if nothing else was copied in the meantime. The named copies live in `~/Library/Caches/Pocket/Clipboard Screenshots` for a day (the newest 100 at most). This needs no folder access. Turn it off with **Name clipboard screenshots**.
 - **Renaming is off by default.** Files keep the names macOS gave them and the suggestion is shown instead, because a rename breaks anything that already points at the file. Turn on **Rename new screenshots** to rename them within seconds of being taken: only screenshots under ten minutes old that still have their macOS name, never older ones, never files outside that folder, never over an existing file. **Restore Original Names** undoes every rename.
 - **Search** the words inside screenshots, what they show and their names, accents optional (`kluda` finds `kļūda`). Grid or list, newest first, with Quick Look (Space), Copy Image, Copy Text, Show in Finder, drag and drop, and Move to Trash after asking.
-- **Black Out…** opens a screenshot in Blackout and **Mark Up in Sketch** puts it on a new Sketch page. Both leave the screenshot itself unchanged.
+- **Beautify…** puts a screenshot on a backdrop to share, **Black Out…** opens it in Blackout and **Mark Up in Sketch** puts it on a new Sketch page. All leave the screenshot itself unchanged.
 - Screenshots that were already there are read only if you say so, and keep their names. **Pause** stops everything; the index (in Application Support, readable only by you) can be rebuilt or cleared at any time.
 
 Vision has no Latvian model, so Latvian text is read with the closest Latin-script models: words are found, though some accents may be lost. Search ignores accents either way. If your screenshots go to the clipboard instead of a folder, there's nothing to read: Pocket says so and how to change it.
@@ -109,6 +109,17 @@ Open (⌘O), paste (⌘V) or drop a photo; any picture macOS can read opens, suc
 - **Export (⌘E).** PNG, JPEG, HEIC, AVIF or TIFF, with quality, width and height and an estimated file size; save or copy. ⇧⌘C copies the finished picture straight away. macOS can read WebP but not write it.
 
 Edits are saved as you go in `~/Library/Application Support/Pocket/Photo Editor/` (the newest 20 projects; the original file is copied there and never changed), and **Recent** in the start window carries on where you left off. Everything runs on the Mac with Core Image.
+
+## Beautify
+
+Choose, drop or paste (⌘V) a screenshot, or right-click one in Screenshots and choose **Beautify…**. It's shown on a backdrop with room around it, rounded corners and a soft shadow, and **Copy** (↩ or ⌘C) puts the finished PNG on the clipboard; **Save as PNG** (⌘S) saves it next to the original as `name-beautified.png` (the original is never changed).
+
+- **Background.** Midnight, Dawn, Ocean, Forest and Sunset glows, the screenshot itself blurred behind it, plain light or dark, or transparent. Click a swatch under the preview, or ↩ on **Background** to step through them.
+- **Padding.** Small, medium or large, measured from the screenshot's size so the look is the same at any resolution.
+- **Size.** Fit, or a fixed 16:9, 4:3 or square, for posts and slides.
+- **Rounded Corners** and **Shadow**, each on or off.
+
+A window captured with ⇧⌘4 and Space already has its rounded corners and macOS's shadow: the clear space around it is trimmed and the window is kept exactly as it is. The style is remembered for next time. Everything happens on the Mac; previews are made from a smaller copy so changes show at once, and Copy and Save use the full size.
 
 ## PDF
 
