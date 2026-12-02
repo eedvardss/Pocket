@@ -12,12 +12,15 @@ let package = Package(
         .target(name: "PocketCore"),
         // The native Sketch canvas: document model, freehand strokes, geometry, rendering.
         .target(name: "PocketSketch"),
+        // The photo editor: document, Core Image pipeline, layers, canvas and panels.
+        .target(name: "PocketPhoto", dependencies: ["PocketSketch", "PocketCore"]),
         // Serves the bundled converter page to WebKit and drives it.
         .target(name: "PocketWeb", dependencies: ["PocketCore"]),
         // The menu bar app itself.
-        .executableTarget(name: "Pocket", dependencies: ["PocketCore", "PocketWeb", "PocketSketch"]),
+        .executableTarget(name: "Pocket", dependencies: ["PocketCore", "PocketWeb", "PocketSketch", "PocketPhoto"]),
         .testTarget(name: "PocketCoreTests", dependencies: ["PocketCore"]),
         .testTarget(name: "PocketSketchTests", dependencies: ["PocketSketch"], exclude: ["Fixtures"]),
+        .testTarget(name: "PocketPhotoTests", dependencies: ["PocketPhoto"]),
         // Layout checks for the app's own windows.
         .testTarget(name: "PocketAppTests", dependencies: ["Pocket", "PocketCore"]),
         // Loads the real built pages; skipped when they haven't been built.
