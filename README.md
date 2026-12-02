@@ -4,6 +4,9 @@
 
 **Small everyday tools for macOS, one click away in the menu bar.**
 
+I made Pocket as my personal toolbox: the tools I reach for regularly, in one place.<br>
+I didn't want to hand my files and data to sketchy third-party websites, so everything runs locally on the Mac.
+
 ![macOS 26](https://img.shields.io/badge/macOS-26-black?logo=apple)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-0A84FF)
