@@ -326,6 +326,39 @@ final class CompressionTests: XCTestCase {
         let names = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)!.split(separator: "\n").map(String.init)
         XCTAssertEqual(Set(names), ["Notes/", "Notes/a.txt", "b.txt"], "the contents, not links to them")
     }
+
+    func testZippingSeveralKeepsLinksInsideAsLinks() throws {
+        // A folder with a link pointing outside it: the outside file must not end up in the archive.
+        let outside = folder.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try "private".write(to: outside.appendingPathComponent("private.txt"), atomically: true, encoding: .utf8)
+        let project = folder.appendingPathComponent("proj", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try "code".write(to: project.appendingPathComponent("main.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("link"), withDestinationURL: outside)
+        try "notes".write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let result = try Compressor.zip([project, folder.appendingPathComponent("notes.txt")])
+        let listing = Process()
+        listing.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        listing.arguments = ["-Z1", result.output!.path]
+        let pipe = Pipe()
+        listing.standardOutput = pipe
+        try listing.run()
+        listing.waitUntilExit()
+        let names = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)!
+        XCTAssertFalse(names.contains("private.txt"), names)
+        XCTAssertTrue(names.contains("proj/main.txt"), names)
+    }
+
+    func testCancellingAVideoStraightAwayDoesNotCrash() async throws {
+        guard let ffmpeg = Tools.ffmpeg else { throw XCTSkip("FFmpeg isn't installed") }
+        let movie = try await makeVideo()
+        let job = Task { try await Compressor.compress(movie, level: .smallest, ffmpeg: ffmpeg) }
+        job.cancel()
+        _ = try? await job.value
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertFalse(left.contains { $0.contains("-compressed") }, "nothing half-made is kept: \(left)")
+    }
 }
 
 /// Progress values reported from another thread.

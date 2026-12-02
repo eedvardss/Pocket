@@ -178,14 +178,14 @@ public enum PDFStudio {
         for index in 0..<total {
             guard let page = document.page(at: index) else { continue }
             // The page as it's seen, turned upright.
-            let bounds = page.bounds(for: .mediaBox)
+            let bounds = page.bounds(for: .cropBox)
             let turned = page.rotation % 180 != 0
             let size = turned ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
             var box = CGRect(origin: .zero, size: size)
             context.beginPage(mediaBox: &box)
             context.saveGState()
-            page.transform(context, for: .mediaBox)
-            page.draw(with: .mediaBox, to: context)
+            page.transform(context, for: .cropBox)
+            page.draw(with: .cropBox, to: context)
             context.restoreGState()
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
@@ -246,11 +246,24 @@ public enum PDFStudio {
         guard !parts.isEmpty else { return nil }
         var groups: [[PageRef]] = []
         for part in parts where !part.isEmpty {
-            let bounds = part.split(whereSeparator: { $0 == "-" || $0 == "–" }).map { Int($0.trimmingCharacters(in: .whitespaces)) }
-            guard let first = bounds.first ?? nil, bounds.count <= 2 else { return nil }
-            // "8-" runs to the end.
-            let openEnded = part.hasSuffix("-") || part.hasSuffix("–")
-            let last = bounds.count == 2 ? (bounds[1] ?? pages.count) : openEnded ? pages.count : first
+            let dashes: Set<Character> = ["-", "–"]
+            let pieces = part.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+                .flatMap { $0.split(separator: "–", maxSplits: 1, omittingEmptySubsequences: false) }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard (1...2).contains(pieces.count) else { return nil }
+            // "8-" runs to the end, "-3" from the start; anything that isn't a number is refused.
+            let first: Int, last: Int
+            if pieces.count == 1 {
+                guard let page = Int(pieces[0]) else { return nil }
+                first = page
+                last = page
+            } else {
+                guard let start = pieces[0].isEmpty ? 1 : Int(pieces[0]), let end = pieces[1].isEmpty ? pages.count : Int(pieces[1]),
+                      !(pieces[0].isEmpty && pieces[1].isEmpty) else { return nil }
+                first = start
+                last = end
+            }
+            _ = dashes
             guard first >= 1, last >= first, last <= pages.count else { return nil }
             groups.append(Array(pages[(first - 1)..<last]))
         }
@@ -260,16 +273,24 @@ public enum PDFStudio {
     /// Writes each group as its own PDF in `folder`: "name 1.pdf", "name 2.pdf"…
     public static func split(_ groups: [[PageRef]], from sources: [PDFDocument], name: String, into folder: URL,
                              options: PDFSaveOptions = PDFSaveOptions()) throws -> [URL] {
-        try groups.enumerated().map { index, group in
-            let url = FileNaming.unique(folder.appendingPathComponent("\(name) \(index + 1).pdf"))
-            try data(group, from: sources, options: options).write(to: url, options: .withoutOverwriting)
-            return url
+        var written: [URL] = []
+        do {
+            for (index, group) in groups.enumerated() {
+                let url = FileNaming.unique(folder.appendingPathComponent("\(name) \(index + 1).pdf"))
+                try data(group, from: sources, options: options).write(to: url, options: .withoutOverwriting)
+                written.append(url)
+            }
+        } catch {
+            // All or nothing: half a split is more confusing than none.
+            for url in written { try? FileManager.default.removeItem(at: url) }
+            throw error
         }
+        return written
     }
 
     /// A page drawn as a picture at `dpi`, upright and on white.
     public static func image(of page: PDFPage, dpi: Double, turns: Int = 0) -> CGImage? {
-        let bounds = page.bounds(for: .mediaBox)
+        let bounds = page.bounds(for: .cropBox)
         let rotation = (page.rotation + turns * 90) % 360
         let turned = rotation % 180 != 0
         let scale = dpi / 72
@@ -290,8 +311,8 @@ public enum PDFStudio {
             let before = page.rotation % 180 != 0 ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
             context.translateBy(x: -before.width / 2, y: -before.height / 2)
         }
-        page.transform(context, for: .mediaBox)
-        page.draw(with: .mediaBox, to: context)
+        page.transform(context, for: .cropBox)
+        page.draw(with: .cropBox, to: context)
         return context.makeImage()
     }
 
@@ -394,7 +415,7 @@ extension PDFStudio {
     /// Dots per inch for reading a page's text: 300, or less for oversized pages (a photo of paper saved
     /// at its pixel size), so the picture is about 3000 pixels on its long side.
     static func readingDPI(for page: PDFPage) -> Double {
-        let box = page.bounds(for: .mediaBox)
+        let box = page.bounds(for: .cropBox)
         return min(300, 3000 / Double(max(box.width, box.height, 1)) * 72)
     }
 
@@ -405,7 +426,7 @@ extension PDFStudio {
         guard let image = image(of: page, dpi: readingDPI(for: page)) else { return nil }
         let lines = try recognizePage(image)
         guard !lines.isEmpty else { return nil }
-        let bounds = page.bounds(for: .mediaBox)
+        let bounds = page.bounds(for: .cropBox)
         let turned = page.rotation % 180 != 0
         let size = turned ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
         let data = NSMutableData()
@@ -414,8 +435,8 @@ extension PDFStudio {
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
         context.beginPage(mediaBox: &box)
         context.saveGState()
-        page.transform(context, for: .mediaBox)
-        page.draw(with: .mediaBox, to: context)
+        page.transform(context, for: .cropBox)
+        page.draw(with: .cropBox, to: context)
         context.restoreGState()
         context.setTextDrawingMode(.invisible)
         for line in lines {

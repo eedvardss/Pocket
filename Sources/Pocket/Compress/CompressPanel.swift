@@ -16,7 +16,9 @@ final class CompressModel: ObservableObject {
     private var job: Task<Void, Never>?
 
     var finished: Bool { !results.isEmpty || !failures.isEmpty }
-    var totalSize: Int64 { files.reduce(0) { $0 + Compressor.size(of: $1) } }
+    /// Measured once when files are chosen (a big folder takes a moment), not on every redraw.
+    @Published private(set) var totalSize: Int64 = 0
+    private var zipProcess: Process?
     var saved: Int64 { results.reduce(0) { $0 + $1.saved } }
     /// Anything that can be made smaller in its own format (the rest can only be zipped).
     var hasMedia: Bool { files.contains { CompressionKind.of($0) != .other } }
@@ -135,6 +137,11 @@ final class CompressModel: ObservableObject {
         results = []
         failures = []
         selection = 0
+        totalSize = 0
+        Task {
+            let size = await Task.detached(priority: .userInitiated) { urls.reduce(Int64(0)) { $0 + Compressor.size(of: $1) } }.value
+            if files == urls { totalSize = size }
+        }
     }
 
     func reset() {
@@ -177,6 +184,7 @@ final class CompressModel: ObservableObject {
     /// Stops the job in progress; what's half-made is removed.
     func cancel() {
         job?.cancel()
+        if let zipProcess, zipProcess.isRunning { zipProcess.terminate() }
     }
 
     func zip() {
@@ -184,13 +192,20 @@ final class CompressModel: ObservableObject {
         busy = true
         progress = nil
         let files = files
-        Task {
+        job = Task {
             do {
-                let result = try await Task.detached(priority: .userInitiated) { try Compressor.zip(files) }.value
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try Compressor.zip(files) { process in
+                        Task { @MainActor [weak self] in self?.zipProcess = process }
+                    }
+                }.value
                 finish([result], [])
+            } catch is CancellationError {
+                finish([], [(files[0], "Cancelled; nothing was kept")])
             } catch {
                 finish([], [(files[0], describe(error))])
             }
+            zipProcess = nil
         }
     }
 

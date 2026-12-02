@@ -841,6 +841,7 @@ final class PDFStudioPanel: Panel, NSWindowDelegate {
     }
 
     private func closeDocument() {
+        model.cancelRecognition()
         model = PDFStudioModel()
         installContent()
         window?.orderOut(nil)

@@ -125,8 +125,16 @@ final class PDFStudioModel: ObservableObject {
         let needed = Array(Set(pages.filter(isScanned).map(\.source))).sorted()
         guard !needed.isEmpty, recognizing == nil else { return }
         recognizing = 0
-        let documents = Unchecked(needed.map { sources[$0] })
+        // Copies made here, on the main thread: PDFKit can't share a document's pages between the
+        // thumbnails, the window and this work at the same time.
+        let documents = Unchecked(needed.map { index -> PDFDocument in
+            // A protected PDF's copy would be locked again: that one is read as it is.
+            guard let copy = sources[index].dataRepresentation().flatMap(PDFDocument.init(data:)), !copy.isLocked else { return sources[index] }
+            return copy
+        })
         recognizingPages = pages.filter(isScanned).count
+        let stop = PDFStudioStop()
+        recognitionStop = stop
         recognizeTask = Task {
             defer { recognizing = nil }
             do {
@@ -136,7 +144,7 @@ final class PDFStudioModel: ObservableObject {
                     for (index, document) in documents.value.enumerated() {
                         let made = try PDFStudio.makeSearchable(document, progress: { fraction in
                             Task { @MainActor [weak self] in self?.recognizing = (Double(index) + fraction) / total }
-                        }, cancelled: { Task.isCancelled })
+                        }, cancelled: { stop.isStopped })
                         results.append((made.document, made.recognized))
                     }
                     return Unchecked(results)
@@ -145,8 +153,11 @@ final class PDFStudioModel: ObservableObject {
                 var count = 0
                 for (old, result) in zip(needed, results.value) {
                     sources.append(result.0)
-                    map[old] = sources.count - 1
+                    let new = sources.count - 1
+                    map[old] = new
                     count += result.1
+                    // Read once: pages with no text to find (blank, or only a picture) aren't offered again.
+                    for page in 0..<result.0.pageCount { scannedCache["\(new)-\(page)"] = false }
                 }
                 func remap(_ list: [PageRef]) -> [PageRef] {
                     list.map { ref in
@@ -168,7 +179,13 @@ final class PDFStudioModel: ObservableObject {
         }
     }
 
-    func cancelRecognition() { recognizeTask?.cancel() }
+    private var recognitionStop: PDFStudioStop?
+
+    /// Stops reading text (the work checks between pages).
+    func cancelRecognition() {
+        recognitionStop?.stop()
+        recognizeTask?.cancel()
+    }
 
     /// Where the first file came from: saves go next to it by default.
     private(set) var firstURL: URL?
@@ -370,7 +387,7 @@ final class PDFStudioModel: ObservableObject {
         guard !loading.contains(key), let page = sources[ref.source].page(at: ref.index) else { return nil }
         loading.insert(key)
         thumbnailQueue.async { [weak self] in
-            let image = page.thumbnail(of: NSSize(width: 360, height: 460), for: .mediaBox)
+            let image = page.thumbnail(of: NSSize(width: 360, height: 460), for: .cropBox)
             DispatchQueue.main.async {
                 self?.thumbnails[key] = image
                 self?.loading.remove(key)
@@ -431,7 +448,7 @@ final class PDFStudioModel: ObservableObject {
 
     /// The whole document, a new file (the opened files are never changed).
     func save() {
-        guard !pages.isEmpty, let url = chooseSave("\(name)\(sources.count > 1 ? "" : "-edited").pdf", type: .pdf) else { return }
+        guard !pages.isEmpty, busy == nil, recognizing == nil, let url = chooseSave("\(name)\(sources.count > 1 ? "" : "-edited").pdf", type: .pdf) else { return }
         let pages = pages, sources = Unchecked(sources), options = saveOptions
         run("Saving…") {
             try PDFStudio.data(pages, from: sources.value, options: options).write(to: url, options: .atomic)
@@ -442,7 +459,7 @@ final class PDFStudioModel: ObservableObject {
     /// The selected pages as a PDF of their own.
     func extractSelected() {
         let chosen = targets
-        guard !chosen.isEmpty, let url = chooseSave("\(name) pages.pdf", type: .pdf) else { return }
+        guard !chosen.isEmpty, busy == nil, recognizing == nil, let url = chooseSave("\(name) pages.pdf", type: .pdf) else { return }
         let sources = Unchecked(sources), options = saveOptions
         run("Saving…") {
             try PDFStudio.data(chosen, from: sources.value, options: options).write(to: url, options: .atomic)
@@ -503,4 +520,12 @@ final class PDFStudioModel: ObservableObject {
 struct Unchecked<Value>: @unchecked Sendable {
     let value: Value
     init(_ value: Value) { self.value = value }
+}
+
+/// Tells background PDF work to stop, from the main thread.
+final class PDFStudioStop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    func stop() { lock.lock(); stopped = true; lock.unlock() }
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 }

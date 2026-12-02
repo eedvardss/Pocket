@@ -70,7 +70,7 @@ final class RemoveBackgroundModel: ObservableObject {
         switch PastedDocument.read(from: .general) {
         case .file(let url):
             open(url)
-        case .data(let data) where NSBitmapImageRep(data: data)?.cgImage != nil:
+        case .data(let data) where !busy && NSBitmapImageRep(data: data)?.cgImage != nil:
             run(NSBitmapImageRep(data: data)!.cgImage!, name: "Pasted picture", source: nil)
         default:
             Dialogs.showError(PocketError("Copy a picture or an image file, then paste it here."))
@@ -78,6 +78,7 @@ final class RemoveBackgroundModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        guard !busy else { return }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -95,19 +96,29 @@ final class RemoveBackgroundModel: ObservableObject {
         process()
     }
 
+    /// Which run is current: an older one finishing late is ignored, so a picture never ends up with
+    /// another's cut-out.
+    private var generation = 0
+
     private func process() {
         guard let original else { return }
+        generation += 1
+        let current = generation
         busy = true
         saved = nil
         result = nil
         let crop = crop
         Task {
-            defer { busy = false; selection = 0 }
             do {
-                result = try await Task.detached(priority: .userInitiated) { try BackgroundRemover.remove(from: original, crop: crop) }.value
+                let cut = try await Task.detached(priority: .userInitiated) { try BackgroundRemover.remove(from: original, crop: crop) }.value
+                guard current == generation else { return }
+                result = cut
             } catch {
+                guard current == generation else { return }
                 Dialogs.showError(error)
             }
+            busy = false
+            selection = 0
         }
     }
 
@@ -134,7 +145,8 @@ final class RemoveBackgroundModel: ObservableObject {
             destination = url
         }
         do {
-            try data.write(to: destination, options: .withoutOverwriting)
+            // The save panel has already asked about replacing a file; next to the original, never replace.
+            try data.write(to: destination, options: source == nil ? .atomic : .withoutOverwriting)
             saved = destination
             Dialogs.reveal([destination])
         } catch {

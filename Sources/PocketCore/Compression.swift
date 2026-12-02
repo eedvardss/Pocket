@@ -343,7 +343,10 @@ public enum Compressor {
                          "-c:v", "hevc_videotoolbox", "-b:v", "\(target.bitrate)", "-maxrate", "\(target.bitrate * 3 / 2)",
                          "-bufsize", "\(target.bitrate * 2)", "-tag:v", "hvc1"]
         if target.width != info.width || target.height != info.height {
-            arguments += ["-vf", "scale=\(target.width):\(target.height)"]
+            // By a factor of the picture as FFmpeg sees it (already turned upright), so portrait phone
+            // videos, stored on their side with a rotation tag, keep their shape.
+            let factor = String(format: "%.6f", Double(target.width) / Double(max(1, info.width)))
+            arguments += ["-vf", "scale=trunc(iw*\(factor)/2)*2:trunc(ih*\(factor)/2)*2"]
         }
         // AAC sound is kept as it is; anything else becomes AAC.
         arguments += info.audioCodec == "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]
@@ -397,11 +400,23 @@ public enum Compressor {
                         continuation.resume()
                     }
                 }
-                do { try process.run() } catch { continuation.resume(throwing: error) }
+                if stopped.flagged {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                do {
+                    try process.run()
+                    // Cancelled between the check and the start: stop it now.
+                    if stopped.flagged { process.terminate() }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         } onCancel: {
             stopped.flag()
-            process.terminate()
+            // Terminating a process that hasn't started raises an exception that ends the app.
+            if process.isRunning { process.terminate() }
         }
     }
 
@@ -470,7 +485,8 @@ public enum Compressor {
     // MARK: Zip
 
     /// One .zip of everything: beside the first item, named after it (or "Archive" for several).
-    public static func zip(_ urls: [URL]) throws -> CompressionResult {
+    /// `started` gets the running tool, so the caller can stop it.
+    public static func zip(_ urls: [URL], started: (Process) -> Void = { _ in }) throws -> CompressionResult {
         guard let first = urls.first else { throw PocketError("Choose something to zip.") }
         let folder = first.deletingLastPathComponent()
         let name = urls.count == 1 ? first.deletingPathExtension().lastPathComponent : "Archive"
@@ -484,7 +500,8 @@ public enum Compressor {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
             process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", first.path, output.path]
         } else {
-            // Several items, maybe from different folders: zip them from a staging folder of links.
+            // Several items, maybe from different folders: zip them from a staging folder of copies (clones
+            // on APFS, so no extra space), storing links inside them as links, never following them out.
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocket-zip-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             staging = folder
@@ -497,20 +514,23 @@ public enum Compressor {
                     index += 1
                 }
                 names.append(name)
-                try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(name), withDestinationURL: url)
+                try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(name))
             }
             process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
             process.currentDirectoryURL = folder
-            process.arguments = ["-r", "-q", "-X", output.path] + names
+            process.arguments = ["-r", "-y", "-q", "-X", output.path] + names
         }
         let errors = Pipe()
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice
         try process.run()
+        started(process)
+        // Read while it runs: a full pipe would stop the tool and hang here.
+        let message = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             try? FileManager.default.removeItem(at: output)
-            let message = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            if process.terminationReason == .uncaughtSignal { throw CancellationError() }
             throw PocketError("The archive couldn’t be made. \(message.trimmingCharacters(in: .whitespacesAndNewlines))")
         }
         let after = size(of: output)
