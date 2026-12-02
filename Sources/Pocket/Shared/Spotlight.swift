@@ -503,6 +503,9 @@ enum SpotlightKey: Equatable {
     case up, down, enter, escape
     /// ⌘ and a character, lowercased (⌘1, ⌘O, ⌘.).
     case command(String)
+    /// Plain typing (letters, digits, space), for windows without a text field (the menu searches with it).
+    case typed(String)
+    case backspace
 }
 
 /// A borderless, transparent floating window like Spotlight's. Takes key focus so you can type into it.
@@ -705,7 +708,13 @@ class SpotlightPanel: NSWindowController, NSWindowDelegate {
         case (125, []): key = .down
         case (36, []), (76, []): key = .enter
         case (53, []): key = .escape
+        case (51, []): key = .backspace
         case (_, .command): key = event.charactersIgnoringModifiers.map { .command($0.lowercased()) }
+        case (_, []), (_, .shift):
+            // Printable characters only; arrows, function keys and the like have none worth typing.
+            let typed = event.characters ?? ""
+            key = !typed.isEmpty && typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 })
+                ? .typed(typed) : nil
         default: key = nil
         }
         guard let key else { return false }
@@ -909,7 +918,7 @@ extension Array where Element == SpotlightItem {
             guard actionable.indices.contains(number - 1) else { return false }
             actionable[number - 1].action?()
             return true
-        case .escape:
+        case .escape, .typed, .backspace:
             return false
         }
     }

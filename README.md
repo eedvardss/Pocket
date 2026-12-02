@@ -48,6 +48,8 @@ Download media, redact documents, convert and compress files, sketch ideas, edit
 | **Clean Copied Text** | Strips fonts, sizes, colours and links from text the moment you copy it |
 | **Clean Copied Links** | Takes tracking (utm_, fbclid, share codes) out of links the moment you copy them |
 
+Click the menu bar icon and start typing to find a tool by its name or by what it's for: "zip" finds Compress, "colour" Color Picker, "clock" Time Zones, "cutout" Remove Background. ↩ opens the best match, Delete takes back a letter and Esc clears the search before it closes the menu. The first nine rows keep their ⌘1…⌘9 shortcuts while you search.
+
 Every window uses native Liquid Glass controls. The standard editing shortcuts (⌘C, ⌘V, ⌘Z and so on) work throughout.
 
 ### Download

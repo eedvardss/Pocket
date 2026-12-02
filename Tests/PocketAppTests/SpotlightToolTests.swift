@@ -108,6 +108,93 @@ final class SpotlightToolTests: XCTestCase {
         XCTAssertEqual(closed, 1, "opening a tool closes the menu")
     }
 
+    private func type(_ text: String, into model: LauncherModel) {
+        for character in text { XCTAssertTrue(model.handle(.typed(String(character)))) }
+    }
+
+    func testTypingFindsAToolByNameOrByWhatItsFor() {
+        let model = launcher()
+        model.tools.append(LauncherModel.Item(symbol: "circle", title: "Compress") {})
+        model.tools.append(LauncherModel.Item(symbol: "circle", title: "Time Zones") {})
+        model.tools.append(LauncherModel.Item(symbol: "circle", title: "Color Picker") {})
+
+        type("zip", into: model)
+        XCTAssertEqual(model.shown.map(\.title), ["Compress"], "an everyday word finds the tool")
+        model.query = ""
+        type("clock", into: model)
+        XCTAssertEqual(model.shown.map(\.title), ["Time Zones"])
+        model.query = ""
+        type("colour", into: model)
+        XCTAssertEqual(model.shown.first?.title, "Color Picker", "British spelling too")
+        model.query = ""
+        type("c", into: model)
+        XCTAssertEqual(model.shownTools.map(\.title), ["Convert", "Compress", "Color Picker", "Mac Check"],
+                       "names starting with what's typed come first, in menu order, then names with a word that does")
+        XCTAssertEqual(model.shownSwitches.map(\.title), ["Clean Copied Text"], "switches stay below the tools")
+        model.query = ""
+        type("ack", into: model)
+        XCTAssertEqual(model.shown.map(\.title), ["Blackout"], "from three letters, anywhere in a name")
+        model.query = ""
+        type("check", into: model)
+        XCTAssertEqual(model.shown.first?.title, "Mac Check", "any word of a name counts")
+    }
+
+    func testSearchKeys() {
+        let model = launcher()
+        var opened = 0, closed = 0
+        model.close = { closed += 1 }
+        model.tools[model.tools.firstIndex { $0.title == "Speed Test" }!].action = { opened += 1 }
+
+        XCTAssertTrue(model.handle(.typed(" ")), "a leading space is swallowed")
+        XCTAssertEqual(model.query, "")
+        model.selection = 3
+        type("wifi", into: model)
+        XCTAssertEqual(model.selection, 0, "typing selects the best match")
+        XCTAssertEqual(model.shown.map(\.title), ["Speed Test"])
+        XCTAssertTrue(model.handle(.down))
+        XCTAssertEqual(model.selection, 0, "the arrows stay within the matches")
+        XCTAssertTrue(model.handle(.backspace))
+        XCTAssertEqual(model.query, "wif")
+        XCTAssertTrue(model.handle(.enter))
+        XCTAssertEqual(opened, 1, "↩ opens the match")
+        XCTAssertEqual(closed, 1)
+
+        type("zzz", into: model)
+        XCTAssertTrue(model.shown.isEmpty)
+        XCTAssertFalse(model.handle(.enter), "nothing to open")
+        XCTAssertTrue(model.handle(.escape), "Esc clears the search first")
+        XCTAssertEqual(model.query, "")
+        XCTAssertEqual(model.shown.count, model.items.count)
+        XCTAssertFalse(model.handle(.escape), "then closes the menu")
+        XCTAssertTrue(model.handle(.backspace), "Delete with nothing typed does nothing harmful")
+
+        type(String(repeating: "a", count: 40), into: model)
+        XCTAssertEqual(model.query.count, LauncherModel.longestQuery, "the search stops growing")
+        model.refresh(cleanText: false, lyrics: false)
+        XCTAssertEqual(model.query, "", "reopening the menu starts without a search")
+    }
+
+    func testCommandNumbersKeepTheirToolWhileSearching() {
+        let model = launcher()
+        var opened: [String] = []
+        for index in model.tools.indices {
+            let title = model.tools[index].title
+            model.tools[index].action = { opened.append(title) }
+        }
+        type("sketch", into: model)
+        XCTAssertTrue(model.handle(.command("1")))
+        XCTAssertEqual(opened, ["Download"], "⌘1 is still the first tool")
+    }
+
+    func testSearchingKeepsTheMenuWidth() {
+        let model = launcher()
+        let width = SpotlightRendering.size(LauncherView(model: model)).width
+        model.query = "pdf"
+        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: model)).width, width)
+        model.query = "speed"
+        XCTAssertEqual(SpotlightRendering.size(LauncherView(model: model)).width, width)
+    }
+
     // MARK: Convert
 
     func testConvertSuggestsFormats() {
@@ -214,8 +301,16 @@ final class SpotlightToolTests: XCTestCase {
 
         let launcher = launcher()
         launcher.cleanTextOn = true
-        try SpotlightRendering.renderTool("Menu bar", states: [("1 menu", true, AnyView(LauncherView(model: launcher)))],
-                                          canvas: CGSize(width: 960, height: 520), top: 20)
+        let searching = self.launcher()
+        searching.tools.append(LauncherModel.Item(symbol: "arrow.down.right.and.arrow.up.left", title: "Compress") {})
+        searching.query = "zip"
+        let nothing = self.launcher()
+        nothing.query = "qqq"
+        try SpotlightRendering.renderTool("Menu bar", states: [
+            ("1 menu", true, AnyView(LauncherView(model: launcher))),
+            ("2 searching", false, AnyView(LauncherView(model: searching))),
+            ("3 no match", false, AnyView(LauncherView(model: nothing))),
+        ], canvas: CGSize(width: 960, height: 520), top: 20)
 
         let empty = ConvertModel()
         let chosen = ConvertModel()

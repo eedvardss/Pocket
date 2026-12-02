@@ -174,7 +174,7 @@ final class DownloadModel: ObservableObject {
             guard numbered.indices.contains(number - 1), let action = numbered[number - 1].action else { return false }
             action()
             return true
-        case .escape:
+        case .escape, .typed, .backspace:
             return false
         }
     }
