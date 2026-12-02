@@ -1338,8 +1338,9 @@ struct LayersPanel: View {
         .dropDestination(for: String.self) { items, _ in
             guard let moved = items.first.flatMap(UUID.init(uuidString:)), moved != layer.id,
                   let target = editor.index(of: layer.id), let from = editor.index(of: moved) else { return false }
-            // Dropped on a row: it takes that row's place in the stack.
-            editor.reorderLayer(moved, to: from < target ? target : target + 1)
+            // Dropped on a row: it takes that row's place in the stack (`reorderLayer` counts without it).
+            _ = from
+            editor.reorderLayer(moved, to: target)
             return true
         }
     }

@@ -836,6 +836,8 @@ public final class PhotoEditor: ObservableObject {
                 }
             }
         }
+        // Nothing visible to draw (hidden layers): leave them be rather than delete them.
+        guard picture != nil else { return }
         var merged: PhotoLayer?
         if let picture {
             let asset = UUID().uuidString
@@ -1065,10 +1067,12 @@ public final class PhotoEditor: ObservableObject {
     /// Cuts the background out of a picture layer, keeping its place and size. One undo step.
     public func removeBackground(of id: UUID) async throws {
         guard let layer = layer(id), layer.kind == .image, let asset = layer.asset, let image = assets[asset] else { return }
-        let result = try await Task.detached(priority: .userInitiated) { try BackgroundRemover.remove(from: image) }.value
+        let (cut, data) = try await Task.detached(priority: .userInitiated) { () -> (CGImage, Data) in
+            let result = try BackgroundRemover.remove(from: image)
+            return (result.image, try PhotoComposer.encode(result.image, as: .png, quality: 1))
+        }.value
         let name = UUID().uuidString
-        guard let data = try? PhotoComposer.encode(result.image, as: .png, quality: 1) else { return }
-        assets[name] = result.image
+        assets[name] = cut
         assetData[name] = data
         updateLayer(id) { $0.asset = name }
     }
@@ -1077,20 +1081,23 @@ public final class PhotoEditor: ObservableObject {
     /// right over the photo, so what's behind it can be changed.
     public func liftSubject() async throws {
         let document = document, source = source
-        let result = try await Task.detached(priority: .userInitiated) { () -> BackgroundRemover.Result in
+        // Where the photo is now: turning it while this runs mustn't stretch the subject.
+        let bounds = document.orientedBounds
+        let (image, data) = try await Task.detached(priority: .userInitiated) { () -> (CGImage, Data) in
             guard let photo = PhotoPipeline.render(PhotoPipeline.process(source.full, document), colorSpace: source.colorSpace) else {
                 throw PhotoError("The photo couldn’t be rendered.")
             }
-            return try BackgroundRemover.remove(from: photo)
+            let result = try BackgroundRemover.remove(from: photo)
+            guard result.method == .subject else { throw PhotoError("macOS didn’t find a subject in this photo.") }
+            return (result.image, try PhotoComposer.encode(result.image, as: .png, quality: 1))
         }.value
-        guard result.method == .subject else { throw PhotoError("macOS didn’t find a subject in this photo.") }
+        guard self.document.geometry.quarterTurns == document.geometry.quarterTurns else { return }
         let name = UUID().uuidString
-        guard let data = try? PhotoComposer.encode(result.image, as: .png, quality: 1) else { return }
-        assets[name] = result.image
+        assets[name] = image
         assetData[name] = data
         var layer = PhotoLayer(kind: .image, name: "Subject")
         layer.asset = name
-        layer.frame = self.document.orientedBounds
+        layer.frame = bounds
         selectedIDs = []
         addLayer(layer)
     }

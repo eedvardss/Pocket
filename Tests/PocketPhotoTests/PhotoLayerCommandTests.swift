@@ -340,3 +340,54 @@ private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: 
     context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
     return (Int(bytes[0]), Int(bytes[1]), Int(bytes[2]), Int(bytes[3]))
 }
+
+/// Fixes from review.
+@MainActor
+final class PhotoReviewFixTests: XCTestCase {
+    private func editor() throws -> PhotoEditor {
+        let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        return PhotoEditor(source: try PhotoSource(data: NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!, name: "white"))
+    }
+
+    func testFlippingMirrorsARotatedDrawingsTilt() {
+        var document = PhotoDocument(sourceSize: CGSize(width: 200, height: 100))
+        var drawing = PhotoLayer(kind: .drawing)
+        drawing.strokes = [Stroke(points: [CGPoint(x: 10, y: 10), CGPoint(x: 50, y: 10)], width: 4, color: .red)]
+        drawing.rotation = 30
+        document.layers = [drawing]
+        document.flip(horizontal: true)
+        XCTAssertEqual(document.layers[0].rotation, -30)
+    }
+
+    func testPixelateDoesNotRevealAHiddenGroup() throws {
+        let editor = try editor()
+        var box = PhotoLayer(kind: .rectangle)
+        box.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        box.shape.fill = RGBA(1, 0, 0)
+        box.shape.stroke = nil
+        let id = editor.addLayer(box)
+        editor.selection = id
+        let group = try XCTUnwrap(editor.groupSelected())
+        editor.updateGroup(group) { $0.visible = false }
+        editor.selectedIDs = []
+        var pixelate = PhotoLayer(kind: .pixelate)
+        pixelate.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        pixelate.pixelSize = 20
+        editor.addLayer(pixelate)
+        let image = try PhotoComposer.render(editor.document, source: editor.source, assets: { _ in nil })
+        let rep = NSBitmapImageRep(cgImage: image)
+        let color = rep.colorAt(x: 100, y: 50)!.usingColorSpace(.sRGB)!
+        XCTAssertGreaterThan(color.greenComponent, 0.9, "white photo blocks, not the hidden red box")
+    }
+
+    func testRasterizingAHiddenLayerLeavesIt() throws {
+        let editor = try editor()
+        let id = editor.addLayer(editor.newLayer(.text))
+        editor.toggleVisible(id)
+        editor.rasterize(id)
+        XCTAssertNotNil(editor.layer(id), "not deleted")
+    }
+}

@@ -448,7 +448,7 @@ extension PhotoLayer {
         case .drawing:
             for index in strokes.indices { strokes[index].points = strokes[index].points.map(map) }
         }
-        if mirrors, kind != .arrow, kind != .line, kind != .drawing { rotation = -rotation }
+        if mirrors, kind != .arrow, kind != .line { rotation = -rotation }
         rotation = Self.normalized(rotation)
     }
 

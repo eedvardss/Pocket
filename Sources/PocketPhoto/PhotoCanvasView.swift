@@ -45,7 +45,9 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
         case scaleText(id: UUID, startDistance: CGFloat, startSize: Double)
         case create(id: UUID, origin: CGPoint)
         case brush(id: UUID)
-        case erase(ids: [UUID])
+        /// Each drawing being rubbed out, and the turn to undo for it: a rotated drawing's strokes are in
+        /// its own unrotated space.
+        case erase(turns: [UUID: (center: CGPoint, degrees: Double)])
         case crop(handle: CropHandle, start: CGRect, origin: CGPoint)
     }
 
@@ -498,8 +500,9 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
             drag = .create(id: id, origin: oriented)
         case .brush:
             let id: UUID
-            if let selected = editor.selectedLayer, selected.kind == .drawing, editor.document.isVisible(selected),
-               !editor.document.isLocked(selected) {
+            // Strokes join the selected drawing, unless it's rotated (its strokes live in its own turned space).
+            if let selected = editor.selectedLayer, selected.kind == .drawing, selected.rotation == 0,
+               editor.document.isVisible(selected), !editor.document.isLocked(selected) {
                 id = selected.id
             } else {
                 id = editor.addLayer(PhotoLayer(kind: .drawing), coalesce: dragKey)
@@ -509,14 +512,19 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
             drag = .brush(id: id)
         case .eraser:
             let document = editor.document
-            let ids = document.layers.filter { $0.kind == .drawing && document.isVisible($0) && !document.isLocked($0) }.map(\.id)
-            let stroke = Stroke(points: [oriented], width: editor.eraserSize, color: .black, erase: true)
+            var turns: [UUID: (center: CGPoint, degrees: Double)] = [:]
+            for layer in document.layers where layer.kind == .drawing && document.isVisible(layer) && !document.isLocked(layer) {
+                let box = LayerRenderer.bounds(of: layer)
+                turns[layer.id] = (CGPoint(x: box.midX, y: box.midY), layer.rotation)
+            }
             editor.update(coalesce: dragKey) { document in
-                for index in document.layers.indices where ids.contains(document.layers[index].id) {
-                    document.layers[index].strokes.append(stroke)
+                for index in document.layers.indices {
+                    guard let turn = turns[document.layers[index].id] else { continue }
+                    let point = LayerRenderer.rotate(oriented, around: turn.center, degrees: -turn.degrees)
+                    document.layers[index].strokes.append(Stroke(points: [point], width: editor.eraserSize, color: .black, erase: true))
                 }
             }
-            drag = .erase(ids: ids)
+            drag = .erase(turns: turns)
         case .select, .adjust, .filters, .frame, .layers:
             if !flags.contains(.command), let handle = layerHandle(at: point) {
                 drag = handle
@@ -673,11 +681,13 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
             editor.updateLayer(id, coalesce: dragKey) { layer in
                 layer.strokes[layer.strokes.count - 1].points.append(oriented)
             }
-        case .erase(let ids):
+        case .erase(let turns):
             editor.update(coalesce: dragKey) { document in
-                for index in document.layers.indices where ids.contains(document.layers[index].id) {
+                for index in document.layers.indices {
+                    guard let turn = turns[document.layers[index].id] else { continue }
                     let last = document.layers[index].strokes.count - 1
-                    if last >= 0 { document.layers[index].strokes[last].points.append(oriented) }
+                    let point = LayerRenderer.rotate(oriented, around: turn.center, degrees: -turn.degrees)
+                    if last >= 0 { document.layers[index].strokes[last].points.append(point) }
                 }
             }
         case .crop(let handle, let start, let origin):
@@ -716,10 +726,10 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
                let hit = editor.layer(at: editor.orientedPoint(fromView: viewPoint(event)), tolerance: tolerance) {
                 editor.select(hit.id)
             }
-        case .erase(let ids):
+        case .erase(let turns):
             // Keep the rub-out only in drawings it actually crossed.
             editor.update(coalesce: dragKey) { document in
-                for index in document.layers.indices where ids.contains(document.layers[index].id) {
+                for index in document.layers.indices where turns[document.layers[index].id] != nil {
                     var layer = document.layers[index]
                     guard let erase = layer.strokes.last, erase.erase else { continue }
                     layer.strokes.removeLast()
@@ -868,6 +878,30 @@ public final class PhotoCanvasView: NSView, NSTextViewDelegate {
             } else {
                 super.keyDown(with: event)
             }
+        }
+    }
+
+    /// Space (pan) and \\ (compare) end with their key, which never comes if focus moves away first.
+    private func releaseHeldKeys() {
+        if editor.panning { editor.panning = false }
+        if editor.comparing { editor.comparing = false }
+        window?.invalidateCursorRects(for: self)
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        releaseHeldKeys()
+        return super.resignFirstResponder()
+    }
+
+    private var keyObserver: NSObjectProtocol?
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
+        guard let window else { return }
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseHeldKeys() }
         }
     }
 

@@ -77,7 +77,8 @@ public final class PhotoProjects: @unchecked Sendable {
         let manager = FileManager.default
         try manager.createDirectory(at: folder.appendingPathComponent("assets", isDirectory: true), withIntermediateDirectories: true)
         let original = folder.appendingPathComponent("original")
-        if !manager.fileExists(atPath: original.path) {
+        let isNew = !manager.fileExists(atPath: original.path)
+        if isNew {
             try source.data.write(to: original, options: .atomic)
         }
         let used = Set(document.layers.compactMap(\.asset))
@@ -92,7 +93,8 @@ public final class PhotoProjects: @unchecked Sendable {
         if let thumbnail, let data = try? PhotoComposer.encode(thumbnail, as: .jpeg, quality: 0.8) {
             try? data.write(to: folder.appendingPathComponent("thumbnail.jpg"), options: .atomic)
         }
-        prune(except: id)
+        // Old projects are only cleared out when a new one starts, not on every autosave.
+        if isNew { prune(except: id) }
     }
 
     public func delete(_ id: UUID) {

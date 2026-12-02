@@ -158,8 +158,12 @@ final class PhotoEditorPanel: Panel, NSWindowDelegate {
         startKeys()
     }
 
+    /// Recent projects, read from disk when a photo opens or closes (not on every redraw).
+    private var recentProjects: [PhotoProjectInfo] = []
+
     private func refreshProjects() {
-        chooserModel.projects = projects.list()
+        recentProjects = projects.list()
+        chooserModel.projects = recentProjects
     }
 
     // MARK: Opening
@@ -257,13 +261,14 @@ final class PhotoEditorPanel: Panel, NSWindowDelegate {
             paste: { [weak self] in self?.pastePhoto() },
             addImage: { [weak self] in self?.addImageLayer() },
             openProject: { [weak self] id in self?.openProject(id) },
-            projects: { [weak self] in self?.projects.list() ?? [] },
+            projects: { [weak self] in self?.recentProjects ?? [] },
             save: { [weak self] data, name, type in self?.saveExport(data, name: name, type: type) },
             saveProject: { [weak self] in self?.saveProjectNow() },
             close: { [weak self] in self?.closePhoto() }
         ))
         setContent(host(root))
         window?.title = editor.name
+        refreshProjects()
         #if DEBUG
         Self.applyDebugState(editor)
         if ProcessInfo.processInfo.environment["POCKET_PHOTO_EXPORT"] == "1" {
@@ -416,21 +421,32 @@ final class PhotoEditorPanel: Panel, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
-    func saveNow() {
+    /// Whether saving has failed since it last worked (so the alert isn't shown on every autosave).
+    private var saveFailed = false
+
+    /// Saves the project; says so (once) if it can't, so edits are never lost without a word.
+    @discardableResult
+    func saveNow() -> Bool {
         saveWork?.cancel()
         saveWork = nil
-        guard let editor else { return }
+        guard let editor else { return true }
         do {
             try projects.save(id: editor.projectID, name: editor.name, source: editor.source, document: editor.document,
                               assets: editor.assetData, thumbnail: editor.smallPicture())
+            saveFailed = false
+            return true
         } catch {
             NSLog("Photo Editor couldn’t save its project: \(error.localizedDescription)")
+            if !saveFailed {
+                saveFailed = true
+                Dialogs.showError(PocketError("Photo Editor couldn’t save your edits: \(describe(error)) Export the picture to keep it."))
+            }
+            return false
         }
     }
 
     private func saveProjectNow() {
-        saveNow()
-        chrome.flash("Saved")
+        if saveNow() { chrome.flash("Saved") }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -482,7 +498,7 @@ final class PhotoEditorPanel: Panel, NSWindowDelegate {
             if shift { editor.redo() } else { editor.undo() }
         case "y" where !typing && !shift:
             editor.redo()
-        case "d" where !shift, "j" where !shift && !typing:
+        case "d" where !shift && !typing, "j" where !shift && !typing:
             guard !editor.selectedIDs.isEmpty else { return false }
             editor.duplicateSelected()
         case "g" where !typing:

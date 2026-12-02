@@ -22,7 +22,7 @@ public enum LayerRenderer {
         while index < layers.count {
             let layer = layers[index]
             guard let groupID = layer.group, let group = groups.first(where: { $0.id == groupID }) else {
-                if layer.visible { draw(layer, below: layers[..<index], in: context, assets: assets, backing: backing) }
+                if layer.visible { draw(layer, below: layers[..<index], groups: groups, in: context, assets: assets, backing: backing) }
                 index += 1
                 continue
             }
@@ -38,7 +38,7 @@ public enum LayerRenderer {
                     context.beginTransparencyLayer(auxiliaryInfo: nil)
                 }
                 for member in index..<end where layers[member].visible {
-                    draw(layers[member], below: layers[..<member], in: context, assets: assets, backing: backing)
+                    draw(layers[member], below: layers[..<member], groups: groups, in: context, assets: assets, backing: backing)
                 }
                 if faded {
                     context.endTransparencyLayer()
@@ -50,7 +50,7 @@ public enum LayerRenderer {
     }
 
     /// Draws one layer; `below` is what's under it, which Pixelate blurs into blocks.
-    public static func draw(_ layer: PhotoLayer, below: ArraySlice<PhotoLayer> = [], in context: CGContext, assets: Assets,
+    public static func draw(_ layer: PhotoLayer, below: ArraySlice<PhotoLayer> = [], groups: [PhotoGroup] = [], in context: CGContext, assets: Assets,
                             backing: Backing? = nil) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -107,7 +107,7 @@ public enum LayerRenderer {
             context.setFillColor((layer.shape.fill ?? (layer.kind == .redact ? .black : .yellow)).cgColor)
             context.fill(layer.frame.standardized)
         case .pixelate:
-            drawPixelated(layer.frame.standardized, blockSize: layer.pixelSize ?? 16, below: below, in: context,
+            drawPixelated(layer.frame.standardized, blockSize: layer.pixelSize ?? 16, below: below, groups: groups, in: context,
                           assets: assets, backing: backing)
         }
     }
@@ -125,7 +125,7 @@ public enum LayerRenderer {
 
     /// Everything under `rect` (the photo and the layers below), redrawn into one pixel per block and
     /// scaled back up without smoothing.
-    static func drawPixelated(_ rect: CGRect, blockSize: Double, below: ArraySlice<PhotoLayer>, in context: CGContext,
+    static func drawPixelated(_ rect: CGRect, blockSize: Double, below: ArraySlice<PhotoLayer>, groups: [PhotoGroup] = [], in context: CGContext,
                               assets: Assets, backing: Backing?) {
         guard rect.width >= 1, rect.height >= 1 else { return }
         let block = max(1, blockSize)
@@ -139,7 +139,8 @@ public enum LayerRenderer {
         small.translateBy(x: -rect.minX, y: -rect.minY)
         small.interpolationQuality = .high
         if let backing { drawImage(backing.image, in: backing.rect, context: small) }
-        draw(Array(below), in: small, assets: assets, backing: backing)
+        // Hidden or faded groups below look the same inside the blocks as outside them.
+        draw(Array(below), groups: groups, in: small, assets: assets, backing: backing)
         guard let blocks = small.makeImage() else { return }
         context.interpolationQuality = .none
         drawImage(blocks, in: rect, context: context)
