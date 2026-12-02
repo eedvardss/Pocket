@@ -45,7 +45,7 @@ Start typing to find one. "zip" finds Compress, "colour" Color Picker, "clock" T
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/beautify.jpg" alt="Beautify with a screenshot previewed on a dark glowing backdrop, a row of backdrop swatches, and Copy, Save and style options"><br>
+<img src="docs/images/beautify.jpg" alt="Beautify with a screenshot previewed on a dark glowing backdrop, backdrop swatches and Padding, Size, Corners and Shadow underneath, then Copy and Save"><br>
 <b>Beautify</b>: put a screenshot on a backdrop with room around it, rounded corners and a soft shadow, ready to share.
 </td>
 <td valign="top">

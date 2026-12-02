@@ -114,10 +114,12 @@ Edits are saved as you go in `~/Library/Application Support/Pocket/Photo Editor/
 
 Choose, drop or paste (⌘V) a screenshot, or right-click one in Screenshots and choose **Beautify…**. It's shown on a backdrop with room around it, rounded corners and a soft shadow, and **Copy** (↩ or ⌘C) puts the finished PNG on the clipboard; **Save as PNG** (⌘S) saves it next to the original as `name-beautified.png` (the original is never changed).
 
-- **Background.** Midnight, Dawn, Ocean, Forest and Sunset glows, the screenshot itself blurred behind it, plain light or dark, or transparent. Click a swatch under the preview, or ↩ on **Background** to step through them.
-- **Padding.** Small, medium or large, measured from the screenshot's size so the look is the same at any resolution.
-- **Size.** Fit, or a fixed 16:9, 4:3 or square, for posts and slides.
-- **Rounded Corners** and **Shadow**, each on or off.
+The screenshot is shown as it will look, with the style underneath it:
+
+- **Background** (B steps to the next). Midnight, Dawn, Ocean, Forest and Sunset glows, the screenshot itself blurred behind it, plain light or dark, or transparent: click a swatch.
+- **Padding** (P). Small, medium or large, measured from the screenshot's size so the look is the same at any resolution.
+- **Size** (S). Fit, or a fixed 16:9, 4:3 or square, for posts and slides.
+- **Corners** (R) and **Shadow** (D), each on or off.
 
 A window captured with ⇧⌘4 and Space already has its rounded corners and macOS's shadow: the clear space around it is trimmed and the window is kept exactly as it is. The style is remembered for next time. Everything happens on the Mac; previews are made from a smaller copy so changes show at once, and Copy and Save use the full size.
 

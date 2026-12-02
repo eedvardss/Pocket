@@ -36,6 +36,10 @@ final class BeautifyModel: ObservableObject {
         style = defaults.data(forKey: Self.styleKey).flatMap { try? JSONDecoder().decode(BeautifyStyle.self, from: $0) } ?? BeautifyStyle()
     }
 
+    func nextBackdrop() { style.backdrop = next(style.backdrop) }
+    func nextPadding() { style.padding = next(style.padding) }
+    func nextSize() { style.size = next(style.size) }
+
     private func next<T: CaseIterable & Equatable>(_ value: T) -> T {
         let all = Array(T.allCases)
         return all[((all.firstIndex(of: value) ?? 0) + 1) % all.count]
@@ -54,16 +58,6 @@ final class BeautifyModel: ObservableObject {
             SpotlightItem(id: "save", symbol: "square.and.arrow.down", title: saved == nil ? "Save as PNG" : "Saved",
                           detail: saved?.lastPathComponent ?? (source == nil ? "choose where" : "next to the original"),
                           action: { [weak self] in self?.save() }),
-            SpotlightItem(id: "backdrop", symbol: "paintpalette", title: "Background", detail: style.backdrop.title, section: "Style",
-                          action: { [weak self] in guard let self else { return }; style.backdrop = next(style.backdrop) }),
-            SpotlightItem(id: "padding", symbol: "square.dashed", title: "Padding", detail: style.padding.title,
-                          action: { [weak self] in guard let self else { return }; style.padding = next(style.padding) }),
-            SpotlightItem(id: "size", symbol: "aspectratio", title: "Size", detail: style.size.title,
-                          action: { [weak self] in guard let self else { return }; style.size = next(style.size) }),
-            SpotlightItem(id: "rounded", symbol: "app", title: "Rounded Corners", detail: style.rounded ? "On" : "Off",
-                          action: { [weak self] in self?.style.rounded.toggle() }),
-            SpotlightItem(id: "shadow", symbol: "square.filled.on.square", title: "Shadow", detail: style.shadow ? "On" : "Off",
-                          action: { [weak self] in self?.style.shadow.toggle() }),
             SpotlightItem(id: "again", symbol: "arrow.counterclockwise", title: "Another Picture", separatorAbove: true,
                           action: { [weak self] in self?.choose() }),
         ]
@@ -75,6 +69,15 @@ final class BeautifyModel: ObservableObject {
         case .command("v"): paste()
         case .command("s"): save()
         case .command("c"): copy()
+        // Single keys change the style (shown on the controls' tooltips).
+        case .typed(let key) where original != nil && ["b", "p", "s", "r", "d"].contains(key.lowercased()):
+            switch key.lowercased() {
+            case "b": nextBackdrop()
+            case "p": nextPadding()
+            case "s": nextSize()
+            case "r": style.rounded.toggle()
+            default: style.shadow.toggle()
+            }
         default:
             var selected = selection
             let used = items.handle(key, selection: &selected)
@@ -192,24 +195,40 @@ final class BeautifyModel: ObservableObject {
     }
 }
 
-/// The finished look, with the backgrounds to choose from underneath.
+/// The finished look, with the backgrounds and the style underneath.
 struct BeautifyPreview: View {
     @ObservedObject var model: BeautifyModel
 
+    /// Room for the picture: as much as the screen leaves under everything else, so it's never squeezed out.
+    static var pictureHeight: CGFloat {
+        guard let screen = NSScreen.main else { return 280 }
+        let below = screen.frame.height * 0.8 - (screen.visibleFrame.minY - screen.frame.minY)
+        return min(320, max(150, below - 420))
+    }
+
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             if let preview = model.preview {
                 let ratio = CGFloat(preview.width) / CGFloat(max(1, preview.height))
+                let width = Spot.width - 32
+                let height = min(Self.pictureHeight, width / ratio)
                 Image(decorative: preview, scale: 1)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(ratio, contentMode: .fit)
                     .background { if model.style.backdrop == .clear { Checkerboard() } }
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .frame(maxWidth: .infinity, maxHeight: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: width, height: height)
+                    .accessibilityLabel("Preview of \(model.name)")
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(BeautifyStyle.Backdrop.allCases, id: \.self) { backdrop in swatch(backdrop) }
+            }
+            HStack(spacing: 8) {
+                chip("square.dashed", model.style.padding.title, help: "Padding (P)", on: true) { model.nextPadding() }
+                chip("aspectratio", model.style.size.title, help: "Size (S)", on: true) { model.nextSize() }
+                chip("app", "Corners", help: "Rounded corners (R)", on: model.style.rounded) { model.style.rounded.toggle() }
+                chip("square.filled.on.square", "Shadow", help: "Shadow (D)", on: model.style.shadow) { model.style.shadow.toggle() }
             }
         }
         .padding(16)
@@ -222,16 +241,35 @@ struct BeautifyPreview: View {
                 if backdrop == .clear { Checkerboard() }
                 if let image = model.swatches[backdrop] { Image(decorative: image, scale: 1).resizable() }
             }
-            .frame(width: 28, height: 28)
+            .frame(width: 24, height: 24)
             .clipShape(Circle())
             .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1))
             .padding(3)
             .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: chosen ? 2 : 0))
         }
         .buttonStyle(.plain)
-        .help(backdrop.title)
+        .help("\(backdrop.title) (B for the next)")
         .accessibilityLabel(backdrop.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    /// A small switch or stepper: what it is and how it's set, lit when on.
+    private func chip(_ symbol: String, _ title: String, help: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(on ? .primary : .secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(.primary.opacity(on ? 0.12 : 0.04)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(on ? 0 : 0.12), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityValue(on ? "On" : "Off")
     }
 }
 

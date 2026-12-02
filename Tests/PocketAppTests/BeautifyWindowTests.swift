@@ -22,21 +22,23 @@ final class BeautifyWindowTests: XCTestCase {
         XCTAssertNil(model.preview)
 
         model.show(Self.screenshot(), name: "Calendar", source: nil)
-        XCTAssertEqual(model.items.map(\.id), ["copy", "save", "backdrop", "padding", "size", "rounded", "shadow", "again"],
-                       "copying comes first, ready for ↩")
+        XCTAssertEqual(model.items.map(\.id), ["copy", "save", "again"], "copying comes first, ready for ↩")
         XCTAssertEqual(model.swatches.count, BeautifyStyle.Backdrop.allCases.count)
         let preview = try XCTUnwrap(model.preview, "the preview is there as soon as the picture is")
         XCTAssertLessThanOrEqual(max(preview.width, preview.height), 1300, "previews are made from a smaller copy")
 
-        // ↩ on Size steps through the shapes; the preview follows.
-        model.selection = try XCTUnwrap(model.items.firstIndex { $0.id == "size" })
-        XCTAssertTrue(model.handle(.enter))
+        // S steps through the shapes; the preview follows.
+        XCTAssertTrue(model.handle(.typed("s")))
         XCTAssertEqual(model.style.size, .wide)
         let wide = preview.height * 16 / 9
         try await waitForPreview(model, toBe: wide)
         let shown = try XCTUnwrap(model.preview)
         XCTAssertEqual(Double(shown.width) / Double(shown.height), 16.0 / 9.0, accuracy: 0.01)
-        XCTAssertEqual(model.items.first { $0.id == "size" }?.detail, "16:9")
+        XCTAssertTrue(model.handle(.typed("b")))
+        XCTAssertEqual(model.style.backdrop, .dawn, "B moves to the next background")
+        XCTAssertTrue(model.handle(.typed("D")))
+        XCTAssertFalse(model.style.shadow)
+        XCTAssertFalse(model.handle(.typed("x")), "other keys aren't taken")
     }
 
     func testRemembersTheStyle() {
@@ -47,6 +49,16 @@ final class BeautifyWindowTests: XCTestCase {
         let again = BeautifyModel(defaults: store)
         XCTAssertEqual(again.style.backdrop, .sunset)
         XCTAssertFalse(again.style.shadow)
+    }
+
+    /// The picture always gets its room: everything fits under the window's top on this screen.
+    func testThePictureIsNeverSqueezedOut() throws {
+        let model = BeautifyModel(defaults: defaults())
+        model.show(Self.screenshot(), name: "Calendar", source: nil)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let room = screen.frame.height * 0.8 - (screen.visibleFrame.minY - screen.frame.minY)
+        XCTAssertLessThanOrEqual(SpotlightRendering.size(BeautifyView(model: model)).height, room)
+        XCTAssertGreaterThanOrEqual(BeautifyPreview.pictureHeight, 150)
     }
 
     func testIsSpotlightWidth() {
